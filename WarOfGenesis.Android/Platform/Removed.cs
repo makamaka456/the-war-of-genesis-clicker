@@ -16,7 +16,8 @@ internal static class Updater
 /// <summary>뺀 기능: 편집기 — duel-dx/EditorLauncher.cs.</summary>
 internal static class EditorLauncher
 {
-    internal static void Open(Action<string> toast) => toast("안드로이드 판에는 편집기가 없습니다");
+    // args: 원작 v1.1.12 부터 「--open=towerdefense」(타워 디펜스 판의 편집기 단추) — 편집기가 없으니 무시한다.
+    internal static void Open(Action<string> toast, string args = "") => toast("안드로이드 판에는 편집기가 없습니다");
 }
 
 /// <summary>뺀 기능: 버그 리포트 — duel-dx/System/BugReport.cs. F12 · 메뉴에서 불러도 죽지 않게 알림만.</summary>

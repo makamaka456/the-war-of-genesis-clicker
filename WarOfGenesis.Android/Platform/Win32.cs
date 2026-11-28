@@ -190,6 +190,8 @@ internal static unsafe class Win32
 
     public static bool GetCursorPos(out Point point) { (point.X, point.Y) = PlatformHost.Cursor; return true; }
     public static IntPtr WindowFromPoint(Point point) => MainWindow;
+    /// <summary>원작 v1.1.15(GameWindow.Focused — 다른 창을 누르는 동안 대사가 넘어가던 것) — 폰에서는 게임 창 하나뿐이다.</summary>
+    public static IntPtr GetForegroundWindow() => MainWindow;
     public static bool ScreenToClient(IntPtr hWnd, ref Point point) => true;   // 창이 화면 왼쪽 위에 꽉 차 있다
     public static IntPtr SetCursor(IntPtr cursor) => IntPtr.Zero;
     public static void SetCapture(IntPtr hWnd) { }
