@@ -91,14 +91,42 @@ jobs:
           done
           ls -l libs/*/
 
-      # 서명은 디버그 키다(러너가 그때그때 만든다) — 새 버전을 깔려면 옛 앱을 지우고 깔아야 할 수 있다.
+      # 서명 — 저장소 비밀값(Secrets) ANDROID_KEYSTORE_BASE64 · ANDROID_KEYSTORE_PASSWORD 에 둔 고정 키로 한다(별칭 warofgenesis).
+      # 같은 키로 서명한 판끼리는 덮어 깔기가 된다. 비밀값이 없으면 러너가 그때그때 만드는 디버그 키로 굽는다 — 그 APK 는 덮어 깔기가 안 되므로
+      # 릴리즈(태그 · release 입력)에서는 비밀값이 없으면 실패시킨다. 키 만드는 법 · 복구는 docs/업데이트-작업지침.md.
+      - name: Signing key
+        id: sign
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASSWORD" ]]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/signing.keystore"
+            keytool -list -keystore "$RUNNER_TEMP/signing.keystore" -storepass "$KEYSTORE_PASSWORD" | grep "SHA-256" || { echo "키 파일을 못 읽습니다(비밀값을 확인하세요)"; exit 1; }
+            echo "fixed=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "${{ steps.version.outputs.release }}" ]]; then
+            echo "::error::릴리즈인데 서명 키 비밀값(ANDROID_KEYSTORE_BASE64 · ANDROID_KEYSTORE_PASSWORD)이 없습니다 — 디버그 키로는 덮어 깔기가 안 되므로 내지 않습니다."
+            exit 1
+          else
+            echo "고정 키 비밀값이 없어 디버그 키로 굽습니다(덮어 깔기 안 됨)."
+            echo "fixed=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish APK
-        run: >
-          dotnet publish WarOfGenesis.Android/WarOfGenesis.Android.csproj
-          -c Release -f net10.0-android -o out
-          -p:AndroidSdkDirectory="$ANDROID_HOME"
-          -p:ApplicationDisplayVersion=${{ steps.version.outputs.version }}
-          -p:ApplicationVersion=${{ github.run_number }}
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          SIGN=()
+          if [[ "${{ steps.sign.outputs.fixed }}" == "true" ]]; then
+            SIGN=(-p:AndroidKeyStore=true -p:AndroidSigningKeyStore="$RUNNER_TEMP/signing.keystore" -p:AndroidSigningKeyAlias=warofgenesis
+                  -p:AndroidSigningStorePass=env:KEYSTORE_PASSWORD -p:AndroidSigningKeyPass=env:KEYSTORE_PASSWORD)
+          fi
+          dotnet publish WarOfGenesis.Android/WarOfGenesis.Android.csproj \
+            -c Release -f net10.0-android -o out \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" \
+            -p:ApplicationDisplayVersion=${{ steps.version.outputs.version }} \
+            -p:ApplicationVersion=${{ github.run_number }} \
+            "${SIGN[@]}"
 
       - name: Collect APK
         id: apk
@@ -115,6 +143,9 @@ jobs:
           "$aapt2" dump xmltree "$dst" --file AndroidManifest.xml > manifest.txt
           grep -E 'package=|android:name\(0x01010003\)="[^"]*Activity' manifest.txt || true
           grep -qF '"io.github.makamaka456.warofgenesis.MainActivity"' manifest.txt || { echo "고정 액티비티 이름이 없습니다"; exit 1; }
+          # 서명 인증서 지문 — 판마다 같아야 덮어 깔린다
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$apksigner" verify --print-certs "$dst" | grep -i "SHA-256" || true
           echo "path=$dst" >> "$GITHUB_OUTPUT"
 
       - name: Upload artifact
