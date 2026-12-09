@@ -83,7 +83,9 @@ internal sealed unsafe class SettingsScreen(GameWindow host)
                     new("글자 크기", host._fontScalePercent == 100 ? "100% (기본)" : $"{host._fontScalePercent}%",
                         Step: d => host.OnMenuCommand(MenuFontScale + Math.Clamp(font + d, 0, FontScaleChoices.Length - 1)),
                         NoPrev: font == 0, NoNext: font >= FontScaleChoices.Length - 1),
-#if !ANDROID   // 안드로이드는 늘 화면을 채운다 — 그 자리에 아래 「배경 그림」
+#if !ANDROID   // 안드로이드는 늘 화면을 채운다 — 그 자리에 아래 「배경 그림」. 「글꼴」(윈도우 글꼴 고르기)도 폰에는 윈도우 글꼴이 없어 뺀다
+                    // 글꼴 — 깔린 윈도우 글꼴 가운데 고른다(버그 리포트 #144). 누르면 고르기 창(FontPickDialog).
+                    new("글꼴: " + (TextRaster.Override ?? "기본"), "", Press: () => host.OnMenuCommand(MenuFontFace), Note: "이 PC 에 깔린 글꼴에서 고른다"),
                     new("전체화면", "", Toggle: () => host.OnMenuCommand(MenuFullscreen), On: host._fullscreen, Note: "모니터를 가득 채운다 (F11)"),
 #endif
                     new("격자 보이기", "", Toggle: () => host.OnMenuCommand(MenuGrid), On: host._showGrid),

@@ -50,3 +50,9 @@ internal sealed class HiResBackdrop(GameWindow host)
     internal void Drop() { }
     internal void Mark(int id, uint[] low, int x, int y) { }
 }
+
+/// <summary>뺀 기능: 글꼴 고르기 창(duel-dx/System/FontPickDialog.cs, 윈도우 글꼴 + WinForms) — 폰에는 윈도우 글꼴이 없다. 설정 줄도 숨긴다.</summary>
+internal static class FontPickDialog
+{
+    internal static string? Pick(IntPtr hwnd, string? current) => null;
+}

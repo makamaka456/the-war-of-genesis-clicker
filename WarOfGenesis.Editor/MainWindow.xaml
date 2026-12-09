@@ -68,7 +68,7 @@
                     x:Name="BodyAbilitiesMenuItem"
                     AutomationProperties.AutomationId="BodyAbilitiesMenuItem"
                     Click="BodyAbilitiesMenuItem_Click"
-                    Header="체질 — 배울 수 있는 어빌리티(_B)" />
+                    Header="체질 — 배울 수 있는 어빌리티 · 성장률(_B)" />
                 <MenuItem
                     x:Name="Part1AttackEditMenuItem"
                     AutomationProperties.AutomationId="Part1AttackEditMenuItem"
@@ -118,6 +118,18 @@
                     AutomationProperties.AutomationId="Part1VoiceMenuItem"
                     Click="Part1VoiceMenuItem_Click"
                     Header="파트1 대사(_P)" />
+            </MenuItem>
+            <MenuItem Header="편집 자료(_D)">
+                <MenuItem
+                    x:Name="ExportEditsMenuItem"
+                    AutomationProperties.AutomationId="ExportEditsMenuItem"
+                    Click="ExportEditsMenuItem_Click"
+                    Header="고친 자료 내보내기 — zip(_E)…" />
+                <MenuItem
+                    x:Name="ImportEditsMenuItem"
+                    AutomationProperties.AutomationId="ImportEditsMenuItem"
+                    Click="ImportEditsMenuItem_Click"
+                    Header="고친 자료 가져오기 — zip(_I)…" />
             </MenuItem>
             <MenuItem
                 x:Name="BattleMapMenuItem"
