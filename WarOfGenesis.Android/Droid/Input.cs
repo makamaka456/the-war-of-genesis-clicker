@@ -75,8 +75,8 @@ internal sealed class TouchMouse(GameView view, float density)
                     while (Math.Abs(y - _lastWheelY) >= step)
                     {
                         int dir = y > _lastWheelY ? 1 : -1;   // 손가락을 아래로 = 위로 굴리기(휠 +)
-                        var (wx, wy) = ToClient(e.GetX(0), e.GetY(0));
-                        PlatformHost.Wheel(120 * dir, wx, wy);
+                        var (wx, wy) = ToClient((e.GetX(0) + e.GetX(1)) / 2, y);   // 두 손가락 가운데
+                        PlatformHost.TouchWheel(120 * dir, wx, wy);
                         _lastWheelY += step * dir;
                         _wheeled = true;
                     }

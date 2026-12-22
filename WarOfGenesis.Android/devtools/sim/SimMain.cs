@@ -105,6 +105,7 @@ internal static class SimMain
                 }
                 case "char": foreach (char c in line[5..]) PlatformHost.Char(c); break;
                 case "wheel": PlatformHost.Wheel(120 * I(1), I(2), I(3)); break;
+                case "twheel": PlatformHost.TouchWheel(120 * I(1), I(2), I(3)); break;   // 폰 두 손가락 위아래와 같게
                 case "menu": PlatformHost.Command(I(1)); break;
                 case "pad":
                 {

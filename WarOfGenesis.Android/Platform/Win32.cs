@@ -387,6 +387,17 @@ internal static class PlatformHost
         Post(Win32.WM_MOUSEWHEEL, (nint)((delta & 0xFFFF) << 16), Pack(x, y));
     }
 
+    /// <summary>
+    /// 두 손가락 휠 — 「손가락 자리로 옮기기 · 휠 · 화면 밖으로」를 한 묶음으로. 터치는 손을 떼면 마우스를 화면 밖(−1, −1)에 두는데,
+    /// 원본은 휠 메시지의 좌표가 아니라 마지막 마우스 자리로 지도를 확대한다(Part1ChapterScreen.OnWheel) — 안 옮기면 왼쪽 위를 축으로 커진다.
+    /// </summary>
+    public static void TouchWheel(int delta, int x, int y) => Batch(() =>
+    {
+        Mouse(Win32.WM_MOUSEMOVE, x, y);
+        Wheel(delta, x, y);
+        Mouse(Win32.WM_MOUSEMOVE, -1, -1);
+    });
+
     public static void Key(int vk, bool down)
     {
         if ((uint)vk >= 256) return;
