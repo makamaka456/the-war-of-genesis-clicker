@@ -24,6 +24,61 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
 
     /// <summary>단추 가운데 x — 원본 640 화면의 570 을 지도 화면 오른끝에 붙인다(넓은 창에서도 오른위).</summary>
     private static int ButtonLeft(int ox, int w) => ox + w - (MosesScene.MosesW - ButtonX);
+
+    // ── 단추 상자 옮기기(사용자 요청: 넓은 해상도에서 오른쪽 단추가 너무 멀다) ──────────────────────
+    // 마우스를 올리면 상자 테와 머리줄(「메뉴」)이 나오고, 머리줄을 끌면 상자가 옮겨진다. 머리줄을 오른 단추로 누르면 처음 자리(오른위)로.
+    // 자리는 지도 화면 왼위에서 단추 가운데 x · 위 y 까지(UserSettings.Part1ButtonsX · Y, −1 = 처음 자리)로 남는다.
+
+    private const int BoxPadX = 58, BoxTitleH = 18;
+
+    /// <summary>단추 가운데 x 와 단추 y 에 더할 위(판 좌표) — 화면 안으로 자른다.</summary>
+    private (int Cx, int Top) ButtonsOrigin(int ox, int oy, int w, int h)
+    {
+        int top0 = Buttons[0].Y - 14 - BoxTitleH, bottom0 = Buttons[^1].Y + 15;
+        if (host._part1ButtonsAt is not var (rx, ry) || rx < 0) return (ButtonLeft(ox, w), Math.Max(oy, oy - top0));   // 처음 자리 — 머리줄이 화면 위로 안 잘리게
+        return (Math.Clamp(ox + rx, ox + BoxPadX, ox + w - BoxPadX), Math.Clamp(oy + ry, oy - top0, oy + h - bottom0 - 2));
+    }
+
+    /// <summary>단추 상자 네모(머리줄 포함, 판 좌표).</summary>
+    private (int X, int Y, int W, int H) ButtonsBox()
+    {
+        var (ox, oy, w, h) = MapView();
+        var (cx, top) = ButtonsOrigin(ox, oy, w, h);
+        int y0 = top + Buttons[0].Y - 14 - BoxTitleH;
+        return (cx - BoxPadX, y0, BoxPadX * 2, top + Buttons[^1].Y + 15 + 4 - y0);
+    }
+
+    private bool ButtonsShown => _chapter != null && !WindowOpen && _mode == Mode.Map && Events.Talk == null && Events.Choice == null && !Picking && _cover == null && _transition == null;
+
+    /// <summary>단추 상자 머리줄을 짚었나 — 끌기를 시작할 자리(BattleDragScroll).</summary>
+    internal bool ButtonsTitleHit(int bx, int by)
+    {
+        if (!ButtonsShown) return false;
+        var (x, y, w, _) = ButtonsBox();
+        return bx >= x && bx < x + w && by >= y && by < y + BoxTitleH;
+    }
+
+    private (int Cx, int Top) _dragFrom;
+
+    /// <summary>끌기 시작 — 지금 자리를 잡아 둔다.</summary>
+    internal void BeginButtonsDrag()
+    {
+        var (ox, oy, w, h) = MapView();
+        var (cx, top) = ButtonsOrigin(ox, oy, w, h);
+        _dragFrom = (cx - ox, top - oy);
+    }
+
+    /// <summary>끄는 동안 — 잡은 자리에서 (dx, dy) 판 픽셀만큼.</summary>
+    internal void DragButtons(int dx, int dy)
+    {
+        host._part1ButtonsAt = (Math.Max(0, _dragFrom.Cx + dx), _dragFrom.Top + dy);
+        var (ox, oy, w, h) = MapView();
+        var (cx, top) = ButtonsOrigin(ox, oy, w, h);   // 화면 안으로 자른 값으로 남긴다
+        host._part1ButtonsAt = (cx - ox, top - oy);
+    }
+
+    /// <summary>끌기를 마쳤다 — 자리를 설정에 적는다.</summary>
+    internal void EndButtonsDrag() => host.SaveSettings();
     internal const int ButtonMove = 0, ButtonEnter = 1, ButtonStatus = 2, ButtonExchange = 3, ButtonEndTurn = 4, ButtonMenu = 5, ButtonHit = 1000;
 
     /// <summary>「N 팀」 꼬리표(id 0x12d + 팀) · 이동 고르기 장소 · Esc 메뉴 줄 · 마을 장소(누르면 상점 정보).</summary>
@@ -42,7 +97,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
     internal const int BannerObs = 219, TeamObs = 226, RingObs = 182;
 
     /// <summary>Esc 메뉴 — 원본 지도에는 없다(시스템 메뉴 쪽). 리메이크에 있던 연대표 · 일행 창 · 타이틀을 여기에 둔다.</summary>
-    internal static readonly string[] MenuItems = ["연대표", "일행 · 장비", "동료 정보", "저장", "불러오기", "설정", "파트1 타이틀", "돌아가기"];
+    internal static readonly string[] MenuItems = ["연대표", "일행 · 장비", "동료 정보", "저장", "불러오기", "설정", "모드", "파트1 타이틀", "돌아가기"];
 
     internal const int MenuX = 250, MenuY = 170, MenuW = 140, MenuRowH = 28;
 
@@ -87,6 +142,43 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
     /// <summary>화면 왼위의 지도 자리.</summary>
     internal (int X, int Y) _cam;
 
+    // ── 지도 배율(사용자 요청: 마우스 휠로 줌인 · 줌아웃) ──────────────────────────────
+    // 화면 자리 = 지도 화면 왼위 + (지도 자리 − _cam) × _scale. 지도 그림 · 장소 자리만 늘리고 줄인다 — 말 · 글 · 단추 크기는 그대로.
+    // 가장 작게는 지도가 화면을 다 채우는 만큼(지도가 화면보다 작으면 1), 가장 크게는 2배.
+
+    internal double _scale = 1;
+
+    private const double MaxScale = 2;
+
+    private double MinScale()
+    {
+        int vw = host.ViewWidth, vh = host.ViewHeight;
+        if (_mapW <= 0 || _mapH <= 0) return 1;
+        return Math.Min(1, Math.Max((double)vw / _mapW, (double)vh / _mapH));
+    }
+
+    /// <summary>지도 x → 화면 x.</summary>
+    private int SX(int mapX, int ox) => ox + (int)Math.Round((mapX - _cam.X) * _scale);
+
+    private int SY(int mapY, int oy) => oy + (int)Math.Round((mapY - _cam.Y) * _scale);
+
+    /// <summary>휠 — 마우스 밑의 지도 자리가 그대로 있게 배율을 바꾼다. 지도 화면이 떠 있고 창이 없을 때만 true.</summary>
+    internal bool OnWheel(int notches, int bx, int by)
+    {
+        if (_chapter == null || WindowOpen || _mode == Mode.Menu || Events.Talk != null || Events.Choice != null || Picking || _cover != null || _transition != null) return false;
+        double next = Math.Clamp(_scale * Math.Pow(1.15, notches), MinScale(), MaxScale);
+        if (Math.Abs(next - 1) < 0.04) next = 1;   // 1배 근처면 1배에 붙인다(그림이 가장 또렷하다)
+        if (Math.Abs(next - _scale) < 1e-6) return true;
+        var (ox, oy, _, _) = MapView();
+        double mx = _cam.X + (bx - ox) / _scale, my = _cam.Y + (by - oy) / _scale;
+        _scale = next;
+        var (nox, noy, _, _) = MapView();
+        _cam = ((int)Math.Round(mx - (bx - nox) / _scale), (int)Math.Round(my - (by - noy) / _scale));
+        _camAim = null;
+        ClampCamera();
+        return true;
+    }
+
     /// <summary>처음 화면 가운데(지도 좌표) — 지도 화면 크기는 판을 넓힌 뒤에야 알므로 첫 그리기에서 <see cref="_cam"/> 로 바꾼다.</summary>
     private (int X, int Y)? _camAim;
 
@@ -97,7 +189,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
     internal (int X, int Y, int W, int H) MapView()
     {
         int vw = host.ViewWidth, vh = host.ViewHeight;
-        int w = Math.Min(vw, _mapW > 0 ? _mapW : MosesScene.MosesW), h = Math.Min(vh, _mapH > 0 ? _mapH : MosesScene.MosesH);
+        int w = Math.Min(vw, (int)Math.Ceiling((_mapW > 0 ? _mapW : MosesScene.MosesW) * _scale)), h = Math.Min(vh, (int)Math.Ceiling((_mapH > 0 ? _mapH : MosesScene.MosesH) * _scale));
         return (host._camX + (vw - w) / 2, host._camY + (vh - h) / 2, w, h);
     }
 
@@ -638,8 +730,12 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         ClampCamera(w, h);
     }
 
-    private void ClampCamera(int w, int h) =>
-        _cam = (Math.Clamp(_cam.X, 0, Math.Max(0, _mapW - w)), Math.Clamp(_cam.Y, 0, Math.Max(0, _mapH - h)));
+    private void ClampCamera(int w, int h)
+    {
+        if (_scale < MinScale()) _scale = MinScale();   // 창이 커져 지도가 화면보다 작아지면 배율을 올린다
+        int vw = (int)Math.Ceiling(w / _scale), vh = (int)Math.Ceiling(h / _scale);
+        _cam = (Math.Clamp(_cam.X, 0, Math.Max(0, _mapW - vw)), Math.Clamp(_cam.Y, 0, Math.Max(0, _mapH - vh)));
+    }
 
     /// <summary>화면을 민다(지도 좌표).</summary>
     internal void Scroll(int dx, int dy)
@@ -670,7 +766,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         if (_chapter is not { } chapter || place < 0 || place >= chapter.Places.Count) return;
         var (cx, cy) = Center(chapter.Places[place]);
         var (_, _, w, h) = MapView();
-        _cam = (cx - w / 2, cy - h / 2);
+        _cam = (cx - (int)(w / 2 / _scale), cy - (int)(h / 2 / _scale));
         _camAim = null;
         ClampCamera();
     }
@@ -723,7 +819,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
     private (int X, int Y) Screen(Part1ChapterPlace p, int ox, int oy)
     {
         var (cx, cy) = Center(p);
-        return (ox + cx - _cam.X, oy + cy - _cam.Y);
+        return (SX(cx, ox), SY(cy, oy));
     }
 
     /// <summary>그 장소에 선 팀들(차례대로, 원본 장소 3칸) — 3개까지.</summary>
@@ -735,12 +831,14 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
     /// <summary>
     /// 고른 팀이 갈 수 있는 이웃 — 낱말 9~13 중 −1 이 아니고, 그 장소 낱말 5 가 −1 이거나 깃발[낱말 5] ≠ 0 인 것(0x100b2840 앞 검사).
     /// </summary>
-    internal List<int> MoveTargets()
+    internal List<int> MoveTargets() => MoveTargetsFrom(_party);
+
+    private List<int> MoveTargetsFrom(int from)
     {
-        if (_chapter is not { } chapter || _party < 0 || _party >= chapter.Places.Count) return [];
+        if (_chapter is not { } chapter || from < 0 || from >= chapter.Places.Count) return [];
         var flags = host.FlagSt._flags;
-        return [.. chapter.Places[_party].Words[9..14].Select(w => (int)w).Distinct()
-                    .Where(n => n >= 0 && n < chapter.Places.Count && n != _party)
+        return [.. chapter.Places[from].Words[9..14].Select(w => (int)w).Distinct()
+                    .Where(n => n >= 0 && n < chapter.Places.Count && n != from)
                     .Where(n => chapter.Places[n].Words[5] is var gate && (gate < 0 || gate < flags.Length && flags[gate] != 0))];
     }
 
@@ -759,7 +857,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         if (!targets.Contains(_moveAim)) _moveAim = targets[0];
         var (fx, fy) = Center(chapter.Places[_party]);
         var (ox, oy, _, _) = MapView();
-        double mx = bx - (ox + fx - _cam.X), my = by - (oy + fy - _cam.Y), mm = Math.Sqrt(mx * mx + my * my);
+        double mx = bx - SX(fx, ox), my = by - SY(fy, oy), mm = Math.Sqrt(mx * mx + my * my);
         if (mm < 1) return _moveAim;
         double best = -2;
         foreach (int n in targets)
@@ -792,8 +890,10 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
             if (bx < ox || by < oy || bx >= ox + ow || by >= oy + oh) return -1;
             return MoveAim(bx, by) is >= 0 and var aim ? TargetHit + aim : -1;
         }
+        var (_, _, _, vh) = MapView();
+        var (bcx, btop) = ButtonsOrigin(ox, oy, ow, vh);
         for (int i = 0; i < Buttons.Length; i++)
-            if (Part1MapArt.ButtonHit(ButtonLeft(ox, ow), oy + Buttons[i].Y, bx, by)) return ButtonHit + i;
+            if (Part1MapArt.ButtonHit(bcx, btop + Buttons[i].Y, bx, by)) return ButtonHit + i;
         // 「N 팀」 꼬리표 — 묶음 기준 (59, 18k − 75), 39×18.
         for (int i = 0; i < chapter.Places.Count; i++)
         {
@@ -860,7 +960,9 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
             return;
         }
         // 단추 맞는 칸 — Part1MapArt.ButtonHit(|x − 가운데| < 50, |y − 가운데| < 15).
-        for (int i = 0; i < Buttons.Length; i++) list.Add((ButtonLeft(ox, ow) - 49, oy + Buttons[i].Y - 14, 99, 29));
+        var (_, _, _, padH) = MapView();
+        var (pcx, ptop) = ButtonsOrigin(ox, oy, ow, padH);
+        for (int i = 0; i < Buttons.Length; i++) list.Add((pcx - 49, ptop + Buttons[i].Y - 14, 99, 29));
         for (int i = 0; i < chapter.Places.Count; i++)
         {
             var at = TeamsAt(i);
@@ -888,10 +990,10 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
     {
         var p = chapter.Places[i];
         if (!p.IsTown) return null;
-        int px = ox + p.X - _cam.X, py = oy + p.Y - _cam.Y, pw = Math.Max(20, (int)p.Words[3]), ph = Math.Max(20, (int)p.Words[4]);
+        int px = SX(p.X, ox), py = SY(p.Y, oy), pw = Math.Max(20, (int)(p.Words[3] * _scale)), ph = Math.Max(20, (int)(p.Words[4] * _scale));
         string name = Part1Game.PlainText(chapter.NameOf(p)).Replace('\n', ' ');
         int tw = name.Length > 0 ? Art.TextW(name, 12) : 0;
-        int sx = px + p.Words[3] / 2, sy = py + p.Words[4] + 15;
+        int sx = SX(p.X + p.Words[3] / 2, ox), sy = SY(p.Y + p.Words[4], oy) + 15;
         return ((px, py, pw, ph), (sx - tw / 2 - 3, sy - 1, tw + 6, 17));
     }
 
@@ -948,8 +1050,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         host._db?.ForgetPart1Characters();
         host.Btl.Part1.Forget(pick.Chr);
         host.Btl.RefreshPart1Abilities(pick.Chr);   // 전투 안에서 고르면 그 판의 어빌리티 목록에도 바로(사용자 보고: 필살 6연사를 배웠는데 목록에 없다)
-        string who = host._db?.Character(pick.Chr) is { } c ? host._db.T(c.NameId) : "";
-        host.Toast($"{who} — {option.Name} Lv {option.NewLevel}");
+        // 「누구 — 어빌리티 Lv n」 알림은 띄우지 않는다(사용자 요청 — 고르는 창에서 이미 봤다).
         // 전투 안에서 고른 것은 진행 기록에 바로 적지 않는다 — 그 판에서 지면 이어 하기가 배운 어빌리티를 그대로 들고 왔다(fg-70).
         // 이기면 전투 끝(사슬 · 챕터로 돌아옴)이 적는다. 전투 세이브는 그대로 판 안의 성장을 싣는다.
         if (!(host._battleLoaded && host._scene.IsPart1 && !host.Part1TitleScr._open)) SaveProgress();
@@ -980,6 +1081,9 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
             if (cost > 0) host.UiText($"{cost}", ox + PickX + PickW - 34, y + 3, 0xFFFFE080, 12);
         }
         DrawPickJobs(pick.Chr, ox + Math.Min(PickX + PickW + 8, MosesScene.MosesW - PickJobsW - 2), oy + PickY - 6);
+        // 짚은 줄 — 올리면 무엇이 좋아지는지(사용자 요청). 오를 레벨의 설명(능력치는 +값, 기술은 세기 · 사거리 …).
+        if (_hover - PickHit is var hi && hi >= 0 && hi < pick.Options.Count && Part1AbilityTip.Text(pick.Options[hi].Ability, pick.Options[hi].NewLevel) is { Length: > 0 } tip)
+            host.StatusScr.DrawDescriptionTip(tip, host._mouse.X, host._mouse.Y, ox, oy, MosesScene.MosesW, MosesScene.MosesH);
     }
 
     /// <summary>
@@ -1053,6 +1157,8 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
     internal void OnRightClick()
     {
         if (Events.Talk != null || Picking) return;
+        // 단추 상자 머리줄을 오른 단추로 — 처음 자리(오른위)로 돌린다.
+        if (ButtonsTitleHit(host._mouse.X, host._mouse.Y)) { host._part1ButtonsAt = null; host.SaveSettings(); return; }
         if (_status is { _open: true } && _status.OnRightDown(host._mouse.X, host._mouse.Y)) return;   // 상태 패널: 어빌리티 설명 · 목록 닫기 · 밖이면 패널만 닫기
         Back();
     }
@@ -1104,14 +1210,12 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         }
         if (_status is { _open: true } && _status.OnKey(key)) return;   // 상태 패널: ←/→ 로 사람 바꾸기
         if (WindowOpen) return;
-        switch (key)
-        {
-            case Win32.VK_LEFT: Scroll(-80, 0); break;
-            case Win32.VK_RIGHT: Scroll(80, 0); break;
-            case Win32.VK_UP: Scroll(0, -80); break;
-            case Win32.VK_DOWN: Scroll(0, 80); break;
-            case Win32.VK_RETURN or Win32.VK_SPACE when _hover >= 0: Press(_hover); break;
-        }
+        // M — 모드 창(메뉴 막대의 모드와 같다, 사용자 요청). 지도에서는 미니맵 키(M)가 하는 일이 없다.
+        if (key == 'M') { host.OnMenuCommand(TuningScreen.MenuTuning); return; }
+        // C(상태 키) — 오른쪽 「상  태」 단추와 같다(사용자 요청).
+        if (host._keys.ActionFor(key) == KeyAction.Status) { Press(ButtonHit + ButtonStatus); return; }
+        // 화살표 · 걷기 키(기본 WASD)는 누르고 있는 동안 부드럽게 민다(KeyScroll, 사용자 요청) — 키를 누른 순간 한 번에 80 씩 튀지 않는다.
+        if (key is Win32.VK_RETURN or Win32.VK_SPACE && _hover >= 0) Press(_hover);
     }
 
     internal void Press(int hit)
@@ -1138,8 +1242,9 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
             case MenuHit + 3: _mode = Mode.Map; SaveProgress(); host.SlotsScr.OpenSlots(0); break;
             case MenuHit + 4: _mode = Mode.Map; host.SlotsScr.OpenSlots(1); break;
             case MenuHit + 5: _mode = Mode.Map; host.SettingsScr.Open(); break;   // 설정 창(메뉴 막대의 설정과 같다, 사용자 요청 mo-38)
-            case MenuHit + 6: _mode = Mode.Map; host.LeaveScene(() => _open = false); break;
-            case MenuHit + 7: _mode = Mode.Map; break;
+            case MenuHit + 6: _mode = Mode.Map; host.OnMenuCommand(TuningScreen.MenuTuning); break;   // 모드 창(메뉴 막대의 모드와 같다, 사용자 요청)
+            case MenuHit + 7: _mode = Mode.Map; host.LeaveScene(() => _open = false); break;
+            case MenuHit + 8: _mode = Mode.Map; break;
             case >= 0 when hit < chapter.Places.Count: GoTo(hit); break;
         }
     }
@@ -1158,11 +1263,36 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
     /// 아니면 그 팀 장소의 낱말 7(전투 · 마을 번호)이 −1 이거나 전투 장소(낱말 6 = 0)인데 낱말 8 ≠ 0(적 말이 길목에서 막는 전투 — 이동으로만 부딪친다)이면 못 씀.
     /// 들어갈 곳이 없는 장소(챕터 21 팬드래건 북부 처음 자리)에서 단추가 살아 「들어갈 곳이 없습니다」만 띄웠다(사용자 보고).
     /// </summary>
-    internal bool CanEnter()
+    internal bool CanEnter() => SelectedTeam is not { Moved: true } && CanEnterAt(_party);
+
+    private bool CanEnterAt(int at)
     {
-        if (_chapter is not { } chapter || _party < 0 || _party >= chapter.Places.Count || SelectedTeam is { Moved: true }) return false;
-        var place = chapter.Places[_party];
+        if (_chapter is not { } chapter || at < 0 || at >= chapter.Places.Count) return false;
+        var place = chapter.Places[at];
         return place.Target >= 0 && !(place.Kind == 0 && place.Words.Length > 8 && place.Words[8] != 0);
+    }
+
+    /// <summary>
+    /// 이번 턴에 아직 할 일이 남은 팀이 있나 — 안 움직인 팀(빈 팀은 빼고)이 갈 이웃이 있거나 선 자리에 들어갈 수 있으면 남았다.
+    /// 「진입 · 이동」 말고는 턴을 넘길 까닭이 없어 남은 게 없으면 턴종료를 묻는다(모드 &gt; 편의성, 원본에 없음, 사용자 요청).
+    /// </summary>
+    private bool AnyTeamCanAct()
+    {
+        if (_teams is not { Count: > 0 } teams) return true;
+        for (int i = 0; i < teams.Count; i++)
+        {
+            var t = teams[i];
+            if (t.Moved || (t.Members.Count == 0 && (i > 0 || t.Fixed))) continue;
+            if (MoveTargetsFrom(t.Place).Count > 0 || CanEnterAt(t.Place)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>이동을 마쳤는데 할 일이 남은 팀이 없으면 「턴을 종료하시겠습니까?」 — 예면 턴종료, 아니오면 그대로(상태 · 교환 · 저장은 손으로).</summary>
+    private void AskEndTurnIfIdle()
+    {
+        if (!host._part1AskEndTurn || _chapter == null || AnyTeamCanAct() || host.Sys._confirm != null) return;
+        host.Sys._confirm = ("턴종료", "턴을 종료하시겠습니까?", () => { PlayPress(); EndMapTurn(); });
     }
 
     /// <summary>「교  환」을 쓸 수 있나(0x100b2780~) — 고른 팀 장소에 다른 팀이 있거나, 그 장소가 본부(머리 낱말 9)일 때. 움직였는지는 안 본다.</summary>
@@ -1181,23 +1311,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         _mode = Mode.Move;
         _hover = -1;
         _moveAim = -1;
-        RevealTargets();
-    }
-
-    /// <summary>
-    /// 이동 고르기를 열 때 팀 자리와 갈 곳이 다 보이게 화면을 민다(리메이크 편의 — 원본은 마우스 쪽 이웃 하나에 고리를 둔다).
-    /// 챕터 20 처음 화면(385, 397)에서는 솔즈베리다리(398, 450)가 왼위 지역 띠 밑에 가려 고리가 띠 아래 반쯤 숨었다(사용자 보고).
-    /// </summary>
-    private void RevealTargets()
-    {
-        if (_chapter is not { } chapter || _party < 0 || _party >= chapter.Places.Count) return;
-        var points = MoveTargets().Append(_party).Select(n => Center(chapter.Places[n])).ToList();
-        int minX = points.Min(p => p.X), maxX = points.Max(p => p.X), minY = points.Min(p => p.Y), maxY = points.Max(p => p.Y);
-        var (_, _, w, h) = MapView();
-        int left = 40, right = w - 140, top = 100, bottom = h - 40;   // 띠(152×64) · 오른쪽 단추(오른끝 − 120 ~) · 아래 안내 글을 비킨다
-        int dx = minX - _cam.X < left ? minX - left - _cam.X : maxX - _cam.X > right ? maxX - right - _cam.X : 0;
-        int dy = minY - _cam.Y < top ? minY - top - _cam.Y : maxY - _cam.Y > bottom ? maxY - bottom - _cam.Y : 0;
-        if (dx != 0 || dy != 0) Scroll(dx, dy);
+        // 갈 곳은 표시만 하고 화면은 밀지 않는다(사용자 요청 — 전에는 RevealTargets 로 갈 곳이 다 보이게 밀었다).
     }
 
     /// <summary>
@@ -1215,7 +1329,9 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         {
             host.Part1.Fight = [chapter.Id, 2, Events.Markers.FindIndex(m => m == place), place];   // 갈래 2 — 팀이 말에게(0x100b131a, 그 장소 첫 칸의 말)
             host.LeaveScene(() => shell.StartBattle(p.Target));
+            return;
         }
+        AskEndTurnIfIdle();
     }
 
     /// <summary>
@@ -1270,7 +1386,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         var view = MapView();
         var (ox, oy, W, H) = view;
         var (cx0, cy0) = host.Mos.MosesOrigin();   // 창 · 메뉴 · 대사 · 알림 — 가운데 640×480 틀
-        if (_camAim is { } aim) { _cam = (aim.X - W / 2, aim.Y - H / 2); _camAim = null; }
+        if (_camAim is { } aim) { _cam = (aim.X - (int)(W / 2 / _scale), aim.Y - (int)(H / 2 / _scale)); _camAim = null; }
         ClampCamera(W, H);   // 창 크기가 바뀌어도 지도 밖을 비추지 않게
         EdgeScroll(view);
         Art.Clip = view;
@@ -1280,7 +1396,33 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         int bw = host.BoardWidth, bh = host.BoardHeight;
         int x0 = Math.Max(0, ox), x1 = Math.Min(bw, ox + W);
         int tick = (int)(host._lastTime * GameWindow.TicksPerSecond);
-        if (_tiled && _mapPx.Length > 0 && x1 > x0)
+        if (Math.Abs(_scale - 1) > 1e-9 && _mapPx.Length > 0 && x1 > x0)
+        {
+            // 배율 — 화면 칸마다 가장 가까운 지도 칸(바다는 물결 무늬를 지도 자리로).
+            if (_tiled && _rippleFrame != tick && _sea is { } sea0 && _seaW > 0 && _seaH > 0) { Part1ChapterMap.Ripple(sea0, _seaW, _seaH, tick, _ripple); _rippleFrame = tick; }
+            bool hasSea = _tiled && _rippleFrame >= 0;
+            double inv = 1 / _scale;
+            var cols = new int[x1 - x0];
+            for (int i = 0; i < cols.Length; i++) cols[i] = Math.Min(_mapW - 1, _cam.X + (int)((x0 - ox + i) * inv));
+            for (int y = 0; y < H; y++)
+            {
+                int py = oy + y, my = _cam.Y + (int)(y * inv);
+                if ((uint)py >= bh || my >= _mapH) continue;
+                int row = my * _mapW, dst = py * bw + x0, seaRow = (my & 127) * 128;
+                for (int i = 0; i < cols.Length; i++)
+                {
+                    uint c = _mapPx[row + cols[i]];
+                    fb[dst + i] = c >> 24 != 0 || !_tiled ? c | 0xFF000000u : hasSea ? _ripple[seaRow + (cols[i] & 127)] | 0xFF000000u : 0xFF102040u;
+                }
+            }
+            if (_tiled)
+            {
+                StepClouds(tick);
+                foreach (var (cx, cy, look) in _clouds)
+                    DrawCloud(_cloudLooks![look], SX(cx, ox), SY(cy, oy), view);
+            }
+        }
+        else if (_tiled && _mapPx.Length > 0 && x1 > x0)
         {
             // 바다(알파 0) — 물결 무늬(0x100c3d40)를 세계 자리 & 127 로. 그 위 구름(0x1011f1f0 일 때 스무 장).
             if (_rippleFrame != tick && _sea is { } sea && _seaW > 0 && _seaH > 0) { Part1ChapterMap.Ripple(sea, _seaW, _seaH, tick, _ripple); _rippleFrame = tick; }
@@ -1321,7 +1463,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
                 if (_hasMap && p.Kind != 1) continue;
                 string name = Part1Game.PlainText(chapter.NameOf(p)).Replace('\n', ' ');
                 if (name.Length == 0) continue;
-                int sx = ox + p.X + p.Words[3] / 2 - _cam.X, sy = oy + p.Y + p.Words[4] + 15 - _cam.Y;
+                int sx = SX(p.X + p.Words[3] / 2, ox), sy = SY(p.Y + p.Words[4], oy) + 15;
                 if (sx < ox - 80 || sx > ox + W + 80 || sy < oy - 20 || sy > oy + H) continue;
                 int tw = Art.TextW(name, 12);
                 if (!_hasMap) Art.Fill(sx - tw / 2 - 3, sy - 1, tw + 6, 17, p.IsBattle ? 0xA0602020u : 0xA0203860u);
@@ -1329,14 +1471,14 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
                 host.UiText(name, sx - tw / 2, sy, GameWindow.White, 12);
             }
 
-        // 짚은 마을 — 장소 네모에 노란 두 줄 테, 이름 글에 노란 테(이동 고르기 · 고르기 창의 짚음과 같은 빛깔). 누르면 상점 정보 창.
+        // 짚은 마을 — 장소 네모에 노란 두 줄 테(이동 고르기 · 고르기 창의 짚음과 같은 빛깔). 누르면 상점 정보 창.
         if (!window && _mode == Mode.Map && calm && _hover >= TownHit && _hover - TownHit < chapter.Places.Count
             && TownBounds(chapter, _hover - TownHit, ox, oy) is { } town)
         {
-            var (r, l) = (town.Place, town.Label);
+            var r = town.Place;
             Art.Stroke(r.X - 3, r.Y - 3, r.W + 6, r.H + 6, HoverColor);
             Art.Stroke(r.X - 2, r.Y - 2, r.W + 4, r.H + 4, HoverColor);
-            if (l.W > 6) { host.UiStroke(l.X, l.Y, l.W, l.H, HoverColor); host.UiStroke(l.X + 1, l.Y + 1, l.W - 2, l.H - 2, 0x80FFE080); }
+            // 이름 글에는 테를 두르지 않는다(사용자 요청) — 장소 네모의 테만.
         }
 
         // 지도 그림(장소 뒤 12바이트 목록 — 거의 Obs 820 엇갈린 두 칼, 전투 장소마다) — 원본 0x100b2b30 이 지도를 세울 때 모션 0 을 (x, y) 에 되풀이로 둔다.
@@ -1345,7 +1487,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         {
             var pic = chapter.Pictures[i];
             if (pic.Length < 3 || pic[0] <= 0 || _hiddenPictures.Contains((chapter.Id, i))) continue;
-            int px = ox + pic[1] - _cam.X, py = oy + pic[2] - _cam.Y;
+            int px = SX(pic[1], ox), py = SY(pic[2], oy);
             if (px < ox - 120 || px > ox + W + 120 || py < oy - 120 || py > oy + H + 120) continue;
             Art.Blit(Art.Motion(pic[0], 0, tick), px, py);
         }
@@ -1358,6 +1500,19 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         // 전에는 이웃마다 고리와 선을 다 그렸다 — 원본처럼 표지가 선 이웃 하나만(사용자 보고).
         if (_mode == Mode.Move && _party >= 0 && _party < chapter.Places.Count && MoveAim(host._mouse.X, host._mouse.Y) is >= 0 and var aimed)
         {
+            // 이동 후보지(모드 > 편의성, 원본에 없음, 사용자 요청) — 표지가 안 선 다른 갈 곳에도 회색 선과 고리. 표지 선 · 고리가 그 위에 온다.
+            if (host._part1MoveCandidates)
+            {
+                var (px, py) = Screen(chapter.Places[_party], ox, oy);
+                foreach (int n in MoveTargets())
+                {
+                    if (n == aimed) continue;
+                    var (cx, cy) = Screen(chapter.Places[n], ox, oy);
+                    foreach (var (dx, dy) in RouteOffsets[..3]) Line(px + dx, py + dy, cx + dx, cy + dy, CandidateColor);   // 표지 선(굵기 3 십자꼴)보다 가늘게
+                    host.FillCircle(cx, cy, 15, 0x60A0A0A0);
+                    host.StrokeCircle(cx, cy, 15, 0xE0C8C8C8, 2);
+                }
+            }
             var (fx, fy) = Screen(chapter.Places[_party], ox, oy);
             var (tx, ty) = Screen(chapter.Places[aimed], ox, oy);
             foreach (var (dx, dy) in RouteOffsets) Line(fx + dx, fy + dy, tx + dx, ty + dy, RouteColor);
@@ -1408,6 +1563,39 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         }
 
         // 오른쪽 단추 — 창 · 이동 고르기 · 대사 동안은 숨긴다(0x100b2070).
+        var (dcx, dtop) = ButtonsOrigin(ox, oy, W, H);
+        if (!WindowOpen && _mode == Mode.Map && calm)
+        {
+            // 마우스를 올렸거나 끄는 중이면 상자 테와 머리줄 — 머리줄을 끌어 옮긴다.
+            var (qx, qy, qw, qh) = ButtonsBox();
+            var (mx, my) = host._mouse;
+            if (host._dragScroll is { DraggingButtons: true } || mx >= qx && mx < qx + qw && my >= qy && my < qy + qh)
+            {
+                // 머리줄 — 대항해시대3 리메이크 식의 장식 띠(사용자 요청)를 이 게임 틀 빛깔(남색 · 보라 바탕, 은빛 테, 금빛 글)로:
+                // 위아래로 어두워지는 띠 · 위아래 금줄 · 양끝 마름모 장식 · 가운데 제목 · 오른쪽 잡는 점.
+                host.UiFill(qx, qy, qw, qh, 0x60101828);
+                host.UiStroke(qx, qy, qw, qh, 0xFF8090C0);
+                host.UiStroke(qx + 2, qy + BoxTitleH + 1, qw - 4, qh - BoxTitleH - 3, 0x60C8D0E8);
+                for (int k = 0; k < BoxTitleH; k++)
+                {
+                    double t = k / (double)(BoxTitleH - 1);
+                    uint r = (uint)(0x3A + (0x1A - 0x3A) * t), g = (uint)(0x2E + (0x16 - 0x2E) * t), bl = (uint)(0x7A + (0x40 - 0x7A) * t);
+                    host.UiFill(qx + 1, qy + k, qw - 2, 1, 0xF0000000 | r << 16 | g << 8 | bl);
+                }
+                host.UiFill(qx + 1, qy, qw - 2, 1, 0xFFD8B860);
+                host.UiFill(qx + 1, qy + BoxTitleH - 1, qw - 2, 1, 0xFFA08040);
+                host.UiFill(qx + 1, qy + 2, qw - 2, 1, 0x40FFFFFF);
+                foreach (int dx in new[] { qx + 7, qx + qw - 8 })
+                    for (int k = -3; k <= 3; k++)
+                        host.UiFill(dx - (3 - Math.Abs(k)), qy + BoxTitleH / 2 + k, (3 - Math.Abs(k)) * 2 + 1, 1, Math.Abs(k) == 3 ? 0xFFA08040 : 0xFFE8C870);
+                const string title = "메  뉴";
+                int ttw = host.UiGetText(title, 0xFFF0D890, 11).W;
+                host.UiText(title, qx + (qw - ttw) / 2, qy + 2, 0xFFF0D890, 11);
+                for (int k = 0; k < 3; k++)
+                    for (int j = 0; j < 2; j++)
+                        host.UiFill(qx + qw - 22 + j * 3, qy + 5 + k * 3, 1, 1, 0xC0E8D8A0);
+            }
+        }
         if (!WindowOpen && _mode == Mode.Map && calm)
             for (int i = 0; i < Buttons.Length; i++)
             {
@@ -1418,7 +1606,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
                     ButtonExchange => !CanExchange(),
                     _ => false,
                 };
-                Art.Button(ButtonLeft(ox, W), oy + Buttons[i].Y, Buttons[i].Name, _hover == ButtonHit + i, disabled);
+                Art.Button(dcx, dtop + Buttons[i].Y, Buttons[i].Name, _hover == ButtonHit + i, disabled);
             }
         if (_mode == Mode.Move && calm) Art.TextCentered("갈 곳을 고르세요 (오른 단추 · Esc 취소)", ox + W / 2, oy + H - 16, 0xFFFFE080, 12);
 
@@ -1506,7 +1694,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
             Art.Fill(cx - 2, cy - 2, 5, 5, 0xFFFFE080);
             // 이름 글 — 마을 이름과 같은 자리(장소 아래 가운데). 그 왼쪽에 「!」 딱지(0.5초마다 밝고 어둡게) — 장소 위는 이웃 장소의 팀 말 꼬리표에 가린다.
             string name = Part1Game.PlainText(chapter.NameOf(p)).Replace('\n', ' ').Trim();
-            int sx = cx, sy = oy + p.Y + p.Words[4] + 15 - _cam.Y, tw = name.Length > 0 ? Art.TextW(name, 12) : 0;
+            int sx = cx, sy = SY(p.Y + p.Words[4], oy) + 15, tw = name.Length > 0 ? Art.TextW(name, 12) : 0;
             if (_hasMap && tw > 0)
             {
                 Art.Fill(sx - tw / 2 - 3, sy - 1, tw + 6, 17, 0xB0703010u);
@@ -1549,7 +1737,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
     private readonly HashSet<(int Chapter, int Index)> _hiddenPictures = [];
 
     /// <summary>이동 고르기 선 빛깔(0x100c4e00: 16비트 0x6259) · 다섯 번 긋는 어긋남.</summary>
-    private const uint RouteColor = 0xFF6349CE;
+    private const uint RouteColor = 0xFF6349CE, CandidateColor = 0xB0A8A8A8;
     private static readonly (int, int)[] RouteOffsets = [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)];
 
     /// <summary>한 점 굵기 선(브레젠험) — 지도 화면 안만.</summary>
@@ -1633,13 +1821,41 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
     {
         double now = host._lastTime, dt = Math.Clamp(now - _lastScroll, 0, 0.1);
         _lastScroll = now;
+        if (!WindowOpen && _mode != Mode.Menu && Events.Talk == null && Events.Choice == null && !Picking && _cover == null && _transition == null) KeyScroll(dt);
         if (WindowOpen || _mode == Mode.Menu || Events.Talk != null || Picking) return;
         if (host._dragScroll is { Held: true }) return;   // 왼쪽 단추로 끄는 동안은 끌기만(BattleDragScroll)
         var (mx, my) = host._mouse;
         int x = mx - view.X, y = my - view.Y;
         if (x < 0 || y < 0 || x >= view.W || y >= view.H) return;
+        // 단추 상자 위(화면 가장자리에 붙은 머리줄을 잡으려 할 때)에서는 밀지 않는다.
+        var (qx, qy, qw, qh) = ButtonsBox();
+        if (mx >= qx && mx < qx + qw && my >= qy && my < qy + qh) return;
         int step = (int)Math.Round(600 * dt);
         int dx = x < 8 ? -step : x >= view.W - 8 ? step : 0, dy = y < 8 ? -step : y >= view.H - 8 ? step : 0;
         if (dx != 0 || dy != 0) Scroll(dx, dy);
+    }
+
+    /// <summary>키를 누르고 있을 때 지도를 미는 빠르기(지도 점 / 초).</summary>
+    private const double KeyScrollSpeed = 900;
+
+    /// <summary>틀 사이에 남은 1 점 아래 몫 — 빠른 화면(144Hz)에서도 고르게 민다.</summary>
+    private (double X, double Y) _keyScrollRest;
+
+    /// <summary>
+    /// 화살표 · 걷기 키(기본 WASD, 단축키 창에서 바꾼 키)를 누르고 있는 동안 지도를 틀마다 고르게 민다(사용자 요청) — 전에는 키 누름(자동 반복)마다 80 점씩 튀었다.
+    /// </summary>
+    private void KeyScroll(double dt)
+    {
+        if (!host.Focused) { _keyScrollRest = default; return; }
+        bool Down(int vk) => vk > 0 && (Win32.GetKeyState(vk) & 0x8000) != 0;
+        int sx = (Down(Win32.VK_RIGHT) || Down(host._keys[KeyAction.MoveRight]) ? 1 : 0) - (Down(Win32.VK_LEFT) || Down(host._keys[KeyAction.MoveLeft]) ? 1 : 0);
+        int sy = (Down(Win32.VK_DOWN) || Down(host._keys[KeyAction.MoveDown]) ? 1 : 0) - (Down(Win32.VK_UP) || Down(host._keys[KeyAction.MoveUp]) ? 1 : 0);
+        if (sx == 0 && sy == 0) { _keyScrollRest = default; return; }
+        double fx = _keyScrollRest.X + sx * KeyScrollSpeed * dt, fy = _keyScrollRest.Y + sy * KeyScrollSpeed * dt;
+        int dx = (int)fx, dy = (int)fy;
+        _keyScrollRest = (fx - dx, fy - dy);
+        if (dx == 0 && dy == 0) return;
+        Scroll(dx, dy);
+        _camAim = null;
     }
 }

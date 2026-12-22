@@ -27,6 +27,39 @@ internal static class Part1ItemTip
 
     private static string Signed(int v) => v >= 0 ? $"+{v}" : $"−{-v}";
 
+    /// <summary>
+    /// 지금 팀에서 이 아이템을 낄 수 있는 사람 — 「장비할 수 있는 동료: 아두스 · 살라딘」 한 줄(사용자 요청: 상점에서 누가 쓸지 바로 보게).
+    /// 지금 직업 · 어빌리티 · 다른 손으로 다섯 칸 중 하나라도 낄 수 있으면 든다(두손 무기는 둘째 손을 벗기고 끼는 것으로 친다 — 고르는 창과 같다).
+    /// 장비가 아닌 것(약 · 소모품 · 귀중품)이면 null.
+    /// </summary>
+    internal static string? Equippers(GameWindow host, Part1Item? item, IEnumerable<int> members)
+    {
+        if (item == null || item.Type is 0 or 19 or 20 or 21 or 24 or 25) return null;
+        var items = Part1Tables.Items;
+        var codes = new List<int>();
+        var list = members.Distinct().ToList();
+        if (list.Count == 0) list = [.. host.Part1.GroupMembers().Distinct()];   // 나갈 팀이 없으면 무리 · 일행(전직 트리와 같다)
+        if (list.Count == 0) list = [.. host.Part1.Party.Distinct()];
+        foreach (int code in list)
+        {
+            if (Part1Chr.Load(code - Part1Game.ChrBase) is not { } raw) continue;
+            var chr = host.Part1.Apply(raw);
+            var eq = chr.Equipment;
+            if (Enumerable.Range(0, Math.Min(5, eq.Length)).Any(slot => item.CanEquipFreeingHand(chr, slot, eq, items))) codes.Add(code);
+        }
+        // 이름 대신 작은 얼굴 줄(사용자 요청) — 설명 창(StatusScreen.DrawDescriptionTip)이 이 표지를 얼굴로 그린다.
+        return codes.Count > 0 ? StatusScreen.FacesMark + string.Join(",", codes) : "지금 팀에 장비할 수 있는 동료가 없다";
+    }
+
+    /// <summary>설명 글에 <see cref="Equippers"/> 줄을 덧붙인다(덧붙임 칸 — 빈 줄 뒤).</summary>
+    internal static string? WithEquippers(GameWindow host, Part1Item? item, IEnumerable<int> members)
+    {
+        if (Text(item) is not { } tip) return null;
+        if (Equippers(host, item, members) is not { } who) return tip;
+        if (who.StartsWith(StatusScreen.FacesMark)) return tip + "$n" + who;   // 얼굴 줄은 설명 창 맨 아래에 따로 그린다
+        return tip.Contains("$n$n") ? tip + "$n" + who : tip + "$n$n" + who;   // 덧붙임 칸이 이미 있으면 그 끝에
+    }
+
     /// <summary>설명 글 — 이름(갈래) · 설명 · 효과 줄. 아이템이 없으면 null.</summary>
     internal static string? Text(Part1Item? item)
     {
@@ -49,6 +82,7 @@ internal static class Part1ItemTip
 
         var bonus = new List<string>();
         var effects = new List<string>();
+        var granted = new List<int>();   // 이 장비로 쓸 수 있게 되는 어빌리티 — 효과 줄 아래에 그 설명을 붙인다(사용자 요청: 아이스 써크렛의 아이스 실드)
         foreach (var (code, value) in item.Bonuses)
         {
             switch (code)
@@ -63,7 +97,16 @@ internal static class Part1ItemTip
                 case Part1Bonus.Accuracy: bonus.Add($"명중 {Signed(value)}"); break;
                 case >= Part1Bonus.FireResist and <= Part1Bonus.DarkResist:
                     // 저항 칸(10 이 보통)에 더한다 — 음수일수록 덜 받는다.
-                    bonus.Add($"{ElementNames[code - Part1Bonus.FireResist + 1]} 피해 {Signed(value * 10)}%"); break;
+                    // 받는 피해 배율은 저항 ÷ 10(보통 10 = 100%)이다 — 전에는 더하는 값만 「회복 피해 −200%」로 적어 뜻을 알 수 없었다(사용자 보고, 진주 반지).
+                    // 보통(10)에서 바뀐 배율로 적는다. 0 이하면 피해가 0 이다(Part1Rules 가 Math.Max(0, …) — 흡수해 회복하지는 않는다).
+                    // 회복 속성(4) 공격은 적이 쓴 썬라이트뿐이다 — 힐 · 힐윈드 · 블래스 · 큐어도 속성 4 지만 회복 셈(식 6)은 저항을 안 본다(사용자 질문).
+                    {
+                        int el = code - Part1Bonus.FireResist + 1;
+                        string name = el == 4 ? "회복 속성(적의 썬라이트)" : $"{ElementNames[el]} 속성";
+                        int after = (10 + value) * 10;
+                        bonus.Add(after <= 0 ? $"{name} 피해 무효 (100% → 0%)" : $"{name}으로 받는 피해 100% → {after}%");
+                    }
+                    break;
                 case >= 213 and <= 215: effects.Add($"무기에 {ElementNames[code - 212]} 속성"); break;
                 case Part1Bonus.GunGuard: effects.Add("총 피해 약화"); break;
                 case Part1Bonus.NeverMissed: effects.Add("맞는 적이 못 피한다"); break;
@@ -80,17 +123,29 @@ internal static class Part1ItemTip
                 case 107: effects.Add("모든 상태이상 치료"); break;
                 default:
                     if (Part1Bonus.UnlockedAbility(code) is > 0 and var ability && Part1Ability.ById(Part1Ability.LoadAll(), ability) is { } ab)
+                    {
                         effects.Add($"「{ab.Name}」 사용 가능");
+                        granted.Add(ability);
+                    }
                     break;
             }
         }
-        if (item.Type is 20 or 24 or 25) effects.Add("전투 중 ITEM 으로 쓴다(차례가 끝난다)");
-        else if (item.Type == 18) effects.Add("1회용");
+        // 소모품의 「전투 중 ITEM 으로 쓴다(차례가 끝난다)」는 뺐다 — 군더더기라는 사용자 요청. 효과 줄(「컨디션 이상 치료」)만 남긴다.
+        if (item.Type == 18) effects.Add("1회용");
 
         if (stats.Count + bonus.Count + effects.Count > 0) lines.Add("");
         if (stats.Count > 0) lines.Add(string.Join(" · ", stats));
         if (bonus.Count > 0) lines.Add(string.Join(" · ", bonus));
         if (effects.Count > 0) lines.Add(string.Join(" · ", effects));
+        // 쓸 수 있게 되는 어빌리티의 설명 — 어빌리티 창과 같은 글(Part1AbilityTip, Lv 1). 첫 줄(이름 · 레벨)은 「「이름」 —」 머리로 바꾼다.
+        foreach (int ability in granted)
+            if (Part1AbilityTip.Text(ability, 1) is { } abTip && abTip.Split("$n") is { Length: > 1 } abLines)
+            {
+                string name = Part1Ability.ById(Part1Ability.LoadAll(), ability)?.Name ?? "";
+                lines.Add($"「{name}」 — {abLines[1]}");
+                for (int i = 2; i < abLines.Length; i++)
+                    if (!abLines[i].StartsWith("다음 Lv") && !abLines[i].StartsWith("최대 레벨")) lines.Add("   " + abLines[i]);
+            }
         if (item.Price > 0) lines.Add($"값 {item.Price} eld");
         return string.Join("$n", lines);
     }

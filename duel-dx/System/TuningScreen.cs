@@ -80,7 +80,7 @@ internal sealed unsafe class TuningScreen(GameWindow host)
     internal int _tuningTab = int.TryParse(Environment.GetEnvironmentVariable("DUELDX_TUNING"), out int startTab) ? Math.Clamp(startTab, 0, TabNames.Length - 1) : 0;
     // 탭 너비 80 — 일곱째 탭(가독성 향상)이 늘어 92 로는 창(600) 오른쪽을 넘었다(끝 탭 오른쪽 12 + 6 × 84 + 80 = 596).
     internal const int TabY = 30, TabH = 24, TabW = 80;
-    internal static readonly string[] TabNames = ["일반", "밸런스", "스토리", "편의성", "실험", "엔딩 영상", "가독성 향상"];
+    internal static readonly string[] TabNames = ["일반", "밸런스", "대사", "편의성", "실험", "엔딩 영상", "가독성 향상"];
     internal const int TabGeneral = 0, TabBalance = 1, TabStory = 2, TabComfort = 3, TabLab = 4, TabMovie = 5, TabReadable = 6;
 
     /// <summary>스토리 탭 — 「대사 사이 멈춤」 고르기 단추들의 자리(창 기준).</summary>
@@ -226,6 +226,11 @@ internal sealed unsafe class TuningScreen(GameWindow host)
     internal (string Label, string Note, int Command, bool On)[] TuningChecks(int tab) => tab == TabStory ?
     [
         // 스토리 탭 — 대사 사이 멈춤 아래(StoryCheckY). 일반 탭에 두면 소울 기여도 상자와 겹쳤다.
+        // 대사 넘기기 — 편의성 탭에서 옮겼다(사용자 요청: 「스토리」 탭을 「대사」로 바꾸고 대사 설정을 모은다).
+        ("대사 중 우클릭으로 건너뛰기", "끄면 우클릭이 장면을 넘기지 않는다 · Esc 는 그대로", MenuRightClickSkipsTalk, host._rightClickSkipsTalk),
+        ("파트1 대사는 눌러서 넘기기", "켜면 저절로 넘어가지 않고 누를 때까지 기다린다", MenuPart1TalkWaits, host._part1TalkWaits),
+        ("파트2 대사는 눌러서 넘기기", "켜면 저절로 넘어가지 않고 누를 때까지 기다린다", MenuTalkWaits, host._talkWaits),
+        ("대사 첫 클릭은 글 채우기", "끄면 원본처럼 첫 클릭에 바로 넘어간다", MenuTalkClickFills, host._talkClickFills),
         // 파트1 세이브 이스터에그(원본은 파트1 세이브를 보고 켠다 — MosesEasterEggs.cs). 모세스를 열 때 깃발을 세운다.
         ("카오스 큐브 · 나야트레이", "샤이닝 스타 메일 → 블랙 레이븐 다리엘에서 합류", MenuEggChaosCube, host._eggChaosCube),
         ("알 수 없는 지도", "의혹 — 파치나의 동굴 전투가 열린다", MenuEggUnknownMap, host._eggUnknownMap),
@@ -244,11 +249,15 @@ internal sealed unsafe class TuningScreen(GameWindow host)
         ("얼음 · 땅불 칸 표시", "파트1 얼음 덩이 · 땅불 칸을 물들인다(원본에 없음)", MenuPart1FieldMarks, host._part1FieldMarks),
         // 온도 표시 — 빙원 판에서 캐릭터가 얼어붙는데 기온 · 몸 온도가 안 보인다는 요청. 원본에 없고 기본 켬.
         ("온도 표시", "파트1 기온 · 몸 온도 · 깎인 SPD(원본에 없음)", MenuTemperatureDisplay, host._temperatureDisplay),
+        // 편의성 탭에서 옮겼다(사용자 요청).
+        ("상자 강조", "아직 안 연 상자에 깜박이는 노란 테두리를 두른다", MenuChestGlow, host._highlightChests),
     ] : tab == TabLab ?
     [
         // 실험 탭 — 아직 다듬는 중인 것. 기본은 모두 끔.
         ("새 UI (또렷한 글자)", "설정 창을 화면 해상도로 그린다 · 끄면 이전 UI", MenuHiResUi, host._hiResUi),
         ("고해상도 모세스", host.HiBack.StatusLine, MenuHiResMoses, host._hiResMoses),
+        // 편의성 탭에서 옮겼다(사용자 요청).
+        ("익명 전투 통계 보내기", "쓴 어빌리티 · 피해 · 조작 방식 — 이름·세이브는 안 보낸다", MenuSendStats, host._sendStats),
     ] : tab == TabComfort ?
     [
         ("조작 안내 글 보이기", "화면 아래에 지금 할 수 있는 조작을 알려 준다", MenuHints, host._showHints),
@@ -256,17 +265,14 @@ internal sealed unsafe class TuningScreen(GameWindow host)
         ("차례 회복 숫자 보이기", "파트1 장비로 차례마다 찬 HP·소울(원본에 없음)", MenuTurnRegenNumbers, host._turnRegenNumbers),
         ("레벨업 창 보이기", "레벨이 오를 때 능력치 창을 띄운다", MenuLevelUpWindow, host.Btl._showLevelUp),
         ("상자 내용물 보기", "전투 화면 왼쪽 위에 상자에 든 것을 보인다", MenuChestContents, host._showChestContents),
-        ("상자 강조", "아직 안 연 상자에 깜박이는 노란 테두리를 두른다", MenuChestGlow, host._highlightChests),
         ("행성에 할 일 표시", "전투·이야기 장소가 있는 행성에 노란 점", MenuPlanetMarks, host._planetMarks),
         ("파트1 지도 길목 표시", "사건이 걸린 표지 없는 길목에 이름과 느낌표(원본에 없음)", MenuPart1RouteMarks, host._part1RouteMarks),
+        ("파트1 이동 후보지 표시", "지도에서 이동을 고를 때 갈 수 있는 곳을 모두 회색으로(원본에 없음)", MenuPart1MoveCandidates, host._part1MoveCandidates),
+        ("빠른 주문 시전", "마법을 쓰기 전 시전 동작 · 마법진을 2배 빠르게(기술 이펙트는 그대로, 원본에 없음)", MenuQuickCast, host._quickCast),
+        ("파트1 할 일 없으면 턴종료 묻기", "이동 뒤 더 움직이거나 들어갈 팀이 없으면 턴종료를 묻는다(원본에 없음)", MenuPart1AskEndTurn, host._part1AskEndTurn),
         ("적 행동 중 클릭으로 건너뛰기", "모션·이펙트를 건너뛰고 결과만 보인다", MenuSkipEnemy, host._skipEnemyAction),
         ("기술 영상 보기", "헬 카이트·진무 천지파열 같은 기술의 영상(원본 폴더에서 튼다)", MenuSkillMovies, host._skillMovies),
         ("전직할 때 EXP 없애기", "원본처럼 전직하면 쌓인 EXP 를 지운다 · 끄면 남긴다", MenuKeepJobExp, host._dropJobExp),
-        ("대사 중 우클릭으로 건너뛰기", "끄면 우클릭이 장면을 넘기지 않는다 · Esc 는 그대로", MenuRightClickSkipsTalk, host._rightClickSkipsTalk),
-        ("파트1 대사는 눌러서 넘기기", "켜면 저절로 넘어가지 않고 누를 때까지 기다린다", MenuPart1TalkWaits, host._part1TalkWaits),
-        ("파트2 대사는 눌러서 넘기기", "켜면 저절로 넘어가지 않고 누를 때까지 기다린다", MenuTalkWaits, host._talkWaits),
-        ("대사 첫 클릭은 글 채우기", "끄면 원본처럼 첫 클릭에 바로 넘어간다", MenuTalkClickFills, host._talkClickFills),
-        ("익명 전투 통계 보내기", "쓴 어빌리티 · 피해 · 조작 방식 — 이름·세이브는 안 보낸다", MenuSendStats, host._sendStats),
     ] : tab == TabBalance ?
     [
         // 밸런스 탭 — 전투의 세기를 바꾸는 것: 타이밍 어택 · 타이밍 명중(사용자 요청 menu-65)과 어빌리티 · 체질 자료를 고쳐 쓰는 개편(menu-64).
@@ -283,7 +289,9 @@ internal sealed unsafe class TuningScreen(GameWindow host)
         ("파트1 차례 테두리", "차례인 유닛에 주황·노랑 반짝이는 테두리", MenuPart1TurnOutline, host._part1TurnOutline),
         // 파트1 원본 턴 메뉴 — 파트2 링으로 나오니 파트2 규칙을 기대한 제보가 잦았다(사용자 요청). 기본 켬, 끄면 예전 링.
         ("파트1 원본 턴 메뉴", "파트1 차례 메뉴를 원본처럼 글 단추 넷으로(끄면 파트2 링)", MenuPart1TurnButtons, host._part1TurnButtons),
-        ("가려진 캐릭터 반투명", "기둥·벽 뒤에 선 유닛을 반투명으로 비춘다", MenuCoverGhost, host._coverGhost),
+        // 가려진 캐릭터 반투명 — 파트1 은 원본 맵 띠가 풀밭 · 숲 가장자리째 유닛을 덮어(버그 리포트 #170~#173) 따로 두고 기본 켬.
+        ("파트1 가려진 캐릭터 반투명", "기둥·벽·나무 뒤에 선 유닛을 반투명으로 비춘다", MenuPart1CoverGhost, host._part1CoverGhost),
+        ("파트2 가려진 캐릭터 반투명", "기둥·벽 뒤에 선 유닛을 반투명으로 비춘다", MenuCoverGhost, host._coverGhost),
         ("튜토리얼에서도 저장", "파트1 튜토리얼 전투에서도 SAVE(원본은 막는다)", MenuPart1TutorialSave, host._part1TutorialSave),
         ("무작위 상자는 시작 때", "파트1 무작위 상자를 전투 시작에 정함(끄면 열 때)", MenuPart1ChestRoll, host._part1ChestRollAtStart),
         // 사략해적 일수 +10 — 전투를 다 하면 일수가 모자란다(버그 리포트 #143). 파트1 챕터 4 의 턴 한도만 늘린다.
@@ -390,7 +398,7 @@ internal sealed unsafe class TuningScreen(GameWindow host)
     }
 
     /// <summary>
-    /// 키 — Esc 닫기, ↑↓ 체크 줄 고르기(내용이 따라 굴러간다), Enter · Space 누르기, ←→ 탭, PgUp · PgDn 한 쪽, Home · End 처음 · 끝(menu-131).
+    /// 키 — Esc 닫기, ↑↓ 체크 줄 고르기(내용이 따라 굴러간다), Enter · Space 누르기, ←→ · Q E 탭, PgUp · PgDn 한 쪽, Home · End 처음 · 끝(menu-131).
     /// </summary>
     internal void OnTuningKey(int key)
     {
@@ -416,8 +424,9 @@ internal sealed unsafe class TuningScreen(GameWindow host)
                 ShowRow(_keyRow);
                 host.OnMenuCommand(rows[_keyRow].Command);
                 break;
-            case Win32.VK_LEFT or Win32.VK_RIGHT:
-                _tuningTab = (_tuningTab + (key == Win32.VK_RIGHT ? 1 : TabNames.Length - 1)) % TabNames.Length;
+            // Q · E 도 탭을 넘긴다(사용자 요청) — 글자 키라 바꾼 단축키와 상관없이 늘 Q · E.
+            case Win32.VK_LEFT or Win32.VK_RIGHT or 'Q' or 'E':
+                _tuningTab = (_tuningTab + (key is Win32.VK_RIGHT or 'E' ? 1 : TabNames.Length - 1)) % TabNames.Length;
                 SyncScroll();
                 break;
             case Win32.VK_PRIOR or Win32.VK_NEXT:
@@ -563,24 +572,74 @@ internal sealed unsafe class TuningScreen(GameWindow host)
         int by = y + TuningH - 40;
         host.UiFill(x + TuningW - 116, by, 100, 28, StatusScreen.HeadBg);
         host.UiText("닫기", x + TuningW - 80, by + 6, White);
-        host.UiText("Esc: 닫기", x + 16, by + 7, DimGray);
+        host.UiText("Esc: 닫기 · Q/E: 탭", x + 16, by + 7, DimGray);
     }
 
-    /// <summary>체크 줄들을 그린다 — <paramref name="y"/> 는 굴린 내용의 원점, <paramref name="top"/> 은 첫 줄(창 기준). 내용 칸에 다 드는 줄만.</summary>
+    /// <summary>체크 줄 이름 칸의 오른쪽 끝(창 기준) — 그 오른쪽은 설명 칸이다(<see cref="DrawCheckNote"/>).</summary>
+    private const int CheckLabelRight = TuningBoxX - 12;
+
+    /// <summary>설명 칸에 보일 줄 — 마지막으로 마우스를 올린(또는 키로 고른) 줄. 설명 칸으로 마우스를 옮겨도 그대로 둔다.</summary>
+    private int _noteRow = -1;
+    private int _noteTab = -1;
+
+    /// <summary>
+    /// 체크 줄들을 그린다 — <paramref name="y"/> 는 굴린 내용의 원점, <paramref name="top"/> 은 첫 줄(창 기준). 내용 칸에 다 드는 줄만.
+    /// 이름은 왼쪽 칸 안에서만(넘치면 글자를 줄인다), 설명은 한 줄로 늘어놓지 않고 오른쪽 칸에 짚은 줄 것만 줄 바꿈해 보인다(사용자 요청 — 글이 창 밖으로 넘쳤다).
+    /// </summary>
     private void DrawChecks(int x, int y, int top, (string Label, string Note, int Command, bool On)[] checks)
     {
+        if (_noteTab != _tuningTab) { _noteTab = _tuningTab; _noteRow = -1; }
         for (int i = 0; i < checks.Length; i++)
         {
             if (!Shown(top + i * TuningCheckH, TuningCheckH - 4)) continue;
             int cy = y + top + i * TuningCheckH;
-            bool hover = !_tuningListOpen && _barGrab == null && MouseInBoard(x + 12, cy, TuningW - 24, TuningCheckH);
-            if (hover || (i == _keyRow && !host.Pad.Active)) host.UiFill(x + 12, cy, TuningW - 24, TuningCheckH - 4, 0x402A4A8A);
+            bool hover = !_tuningListOpen && _barGrab == null && MouseInBoard(x + 12, cy, CheckLabelRight - 12, TuningCheckH);
+            if (hover) _noteRow = i;
+            else if (i == _keyRow && !host.Pad.Active) _noteRow = i;
+            bool lit = hover || (i == _keyRow && !host.Pad.Active) || i == _noteRow;
+            if (lit) host.UiFill(x + 12, cy, CheckLabelRight - 12, TuningCheckH - 4, 0x402A4A8A);
             host.UiFill(x + 18, cy + 6, 16, 16, StatusScreen.BoxBg);
             host.UiStroke(x + 18, cy + 6, 16, 16, StatusScreen.BoxLine);
             if (checks[i].On) host.UiText("✔", x + 20, cy + 5, 0xFF00FFFF, 12);
-            host.UiText(checks[i].Label, x + 44, cy + 6, White);
-            host.UiText(checks[i].Note, x + TuningBoxX, cy + 7, DimGray, 12);
+            // 이름이 칸보다 길면 글자 크기를 줄여 칸 안에 둔다.
+            float size = 13f;
+            while (size > 9f && host.UiGetText(checks[i].Label, White, size).W > CheckLabelRight - 44) size -= 0.5f;
+            host.UiText(checks[i].Label, x + 44, cy + 6 + (int)((13f - size) / 2), White, size);
         }
+        DrawCheckNote(x, y, top, checks);
+    }
+
+    /// <summary>오른쪽 설명 칸 — 체크 줄들이 차지한 높이(내용 칸 안)만큼, 짚은 줄의 이름과 설명을 칸 너비로 줄 바꿈해 적는다.</summary>
+    private void DrawCheckNote(int x, int y, int top, (string Label, string Note, int Command, bool On)[] checks)
+    {
+        if (checks.Length == 0) return;
+        int boxTop = Math.Max(y + top, y + _scroll + ViewTop), boxBottom = Math.Min(y + top + checks.Length * TuningCheckH - 4, y + _scroll + ViewBottom);
+        if (boxBottom - boxTop < 40) return;
+        int bx = x + TuningBoxX, bw = TuningW - TuningBoxX - 20;
+        host.UiFill(bx, boxTop, bw, boxBottom - boxTop, StatusScreen.BoxBg);
+        host.UiStroke(bx, boxTop, bw, boxBottom - boxTop, StatusScreen.BoxLine);
+        if (_noteRow < 0 || _noteRow >= checks.Length)
+        {
+            host.UiText("줄에 마우스를 올리면 설명이 나옵니다", bx + 10, boxTop + 10, DimGray, 12);
+            return;
+        }
+        var (label, note, _, on) = checks[_noteRow];
+        int ty = boxTop + 10;
+        foreach (string line in host.Mos.WrapText(label, bw - 20, 13f))
+        {
+            if (ty + 18 > boxBottom) return;
+            host.UiText(line, bx + 10, ty, 0xFFFFE070, 13);
+            ty += 20;
+        }
+        if (ty + 16 <= boxBottom) host.UiText(on ? "지금: 켬" : "지금: 끔", bx + 10, ty, on ? 0xFF00FFFF : DimGray, 12);
+        ty += 26;
+        foreach (string para in note.Split('\n'))
+            foreach (string line in host.Mos.WrapText(para, bw - 20, 12f))
+            {
+                if (ty + 16 > boxBottom) return;
+                host.UiText(line, bx + 10, ty, White, 12);
+                ty += 19;
+            }
     }
 
     /// <summary>엔딩 영상 탭의 글을 다시 훑은 때(게임 초)와 그 글 — 틀마다 파일을 찾지 않게 1초에 한 번.</summary>

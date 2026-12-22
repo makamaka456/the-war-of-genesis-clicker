@@ -1032,6 +1032,23 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
     internal readonly HashSet<UnitState> _buffedAllies = [];
 
     /// <summary>
+    /// 회복 경험치 — 채운 HP 가 그 대상 최대 HP 의 몇 할인지에 비례해 <see cref="BuffExpPerAlly"/> 위에 더 준다(가득 채우면 +20, 사용자 요청).
+    /// 많이 회복할수록 더 받는다. 처치(파트1 같은 경험치 상대 = 20)와 맞춘 값이다.
+    /// </summary>
+    internal const int HealExpPerFullHp = 20;
+
+    /// <summary>이번 기술로 대상마다 채운 HP 의 비율(최대 HP 대비, 0~1) — <see cref="GainBuffExp"/> 가 센다.</summary>
+    private readonly Dictionary<UnitState, double> _healedShare = [];
+
+    /// <summary>같은 편을 <paramref name="healed"/> 만큼 회복했다 — 보조 경험치에 더해 회복량 경험치를 센다.</summary>
+    internal void MarkHealed(UnitState a, UnitState t, WorkData w, int healed)
+    {
+        MarkBuffed(a, t, w);
+        if (healed <= 0 || t.MaxHp <= 0 || !_buffedAllies.Contains(t)) return;
+        _healedShare[t] = Math.Min(1, _healedShare.GetValueOrDefault(t) + healed / (double)t.MaxHp);
+    }
+
+    /// <summary>
     /// 보조(종류 2·3)가 든 대상은 편을 가리지 않고(아군 버프·적 약화 모두), 회복(1·5)은 같은 편에게 든 것만 센다. 아이템(어빌리티 0)은 뺀다.
     /// 피해 기술(종류 0)이 적에게 상태이상을 함께 건 경우는 <see cref="ApplyWork"/> 가 따로 넣는다.
     /// </summary>
@@ -1046,7 +1063,9 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
     internal void GainBuffExp(UnitState a)
     {
         int n = _buffedAllies.Count;
+        int bonus = (int)Math.Round(_healedShare.Values.Sum() * HealExpPerFullHp);
         _buffedAllies.Clear();
+        _healedShare.Clear();
         if (n == 0 || !a.IsAlly || a.Data is not { } c || host._db is not { } db) return;
         // 파트1 은 경험치 · 레벨이 유닛 자료가 아니라 파트1 진행(인물 칸 18)에 쌓인다 — 전에는 여기서 CumExp 에만 더해 「EXP +10」은 떴는데
         // 상태 창 경험치도 안 늘고 어빌리티 고르기도 안 떴다(버그 리포트 #53, 셰라자드 힐 · 힐윈드). 처치 보상과 같은 길(GrantPart1Exp)로 보낸다.
@@ -1055,10 +1074,10 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
         {
             var receiver = _part1Riders.TryGetValue(a, out var rider) && rider.Alive ? rider : a;
             if (receiver.Side == 4 && receiver.ChrCode - Part1Game.ChrBase is >= 0 and < 106 && Part1.Fighter(receiver) is { } k)
-                GrantPart1Exp(receiver, a, k, BuffExpPerAlly * n, 0, $"buff {receiver.ChrCode} ({n}명)");
+                GrantPart1Exp(receiver, a, k, BuffExpPerAlly * n + bonus, 0, $"buff {receiver.ChrCode} ({n}명, 회복 +{bonus})");
             return;
         }
-        int exp = db.WithEquipExp(c, BuffExpPerAlly * n);
+        int exp = db.WithEquipExp(c, BuffExpPerAlly * n + bonus);
         a.Data = c with { Exp = c.Exp + exp, CumExp = c.CumExp + exp };
         Popup(a, $"EXP +{exp}", 0xFF90D0FF, 15);
         if (Trace)
@@ -1395,6 +1414,7 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
         foreach (bool _ in WaitFollowersStopped(userIndex)) yield return true;   // 걷던 부하가 다 선 뒤(감사5 L-A)
         CommitMove(a);
         _buffedAllies.Clear();
+        _healedShare.Clear();
         _soulGain = default;
         _timedCritBy = null;
         _timedAimBy = null;
@@ -1501,7 +1521,7 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
                 bool charging = w.AbilityId is 19 or 20 && actions[step] == 5;
                 var chargeFacing = a.Facing;
                 if (charging && w.AbilityId == 19) a.Facing = Facing.Down;
-                PlayChainStep(a, actions[step], HoldSeconds);
+                PlayChainStep(a, actions[step], HoldSeconds, CastRate(w, actions[step]));
                 if (charging) SpawnSideClones(a, chargeFacing, drift: true);
                 // 비연참 — 원본(0x10080430 단계 0)은 모으기 동작과 함께 등의 불꽃 116:0(z+70, 55틱)을 띄우고 그것이 끝나야(단계 2) 돌진한다.
                 // 그동안 모으기 동작의 마지막 컷을 붙든다(단계 1, 되풀이 1000). 전에는 116 을 돌진할 때 띄우고 모으기 동작(7틱)만 기다려
@@ -1552,7 +1572,7 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
             }
             else if (step < actions.Length && step >= preludeSteps)
             {
-                PlayAction(a, DrawnAction(a, actions[step]));
+                PlayAction(a, DrawnAction(a, actions[step]), CastRate(w, actions[step]));
                 if (w.AbilityId == 20 && actions[step] == 12) SpawnSideClones(a, a.Facing, drift: false);   // 소닉 블레이드 — 베는 동안 분신 둘이 ±40 에 선다(0x1008ae60)
                 // 「연」은 원본 핸들러가 판정을 따로 내지 않고 몸짓 모션의 타격 키(종류 6)가 <b>그 틱에</b> 낸다 — 첫 타도 0.05초로 당기지 않는다.
                 // 리차드(그림 582)의 연 동작 13·14 는 36틱 겨눈 뒤 58틱째에야 베는데, 당겨 친 탓에 휘두르기 2초 전에 피해가 떴다(카페 제보 fg-91).
@@ -1560,7 +1580,7 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
                 hitAbilities = HitAbilitiesFor(a, DrawnAction(a, actions[step]));
                 // 준비 2·3·5·6 의 발동 동작 15 는 끝까지 튼 뒤에 핸들러가 돈다 — 효과·판정을 그때로(ba-15 R6).
                 if (w.Prepare is 2 or 3 or 5 or 6 && actions[step] == 15 && host._sprites.TryGetValue(a.ChrCode, out var sp15))
-                    (hitTimes, hitAbilities) = ([Math.Max(0.05, sp15.ActionSeconds(DrawnAction(a, 15), a.Facing))], []);
+                    (hitTimes, hitAbilities) = ([Math.Max(0.05, sp15.ActionSeconds(DrawnAction(a, 15), a.Facing) / CastRate(w, 15))], []);
                 for (double end = host._lastTime + hitTimes[0]; host._lastTime < end;) yield return true;
             }
             int effectMark = _effects.Count;
@@ -1570,7 +1590,7 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
                           && Work(ad.BasicWorkId) is { } basic ? basic : w;
             if (!effectsDone && part1Basic == 0)
             {
-                if (!FinisherStageSkill.Handles(w.Id)) host.ScheduleAbilitySounds(w);   // 전용 루틴이 제때 낸다
+                if (!FinisherStageSkill.Handles(w.Id) && !host.LegionStageAb.OwnsEffects(w, a)) host.ScheduleAbilitySounds(w);   // 전용 루틴이 제때 낸다
                 _fxTargets = targetIndex >= 0 ? [targetIndex] : null;
                 _fxStagger = 0;
                 _fxHitAt.Clear();
@@ -2232,17 +2252,42 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
     /// 거기에 크리티컬 배율(Num 23 — 타이밍 어택의 한 대 크리티컬과 같다)을 건 값을 「크리티컬」로, 맞은 비율을 「명중」으로 보인다(빗나감 · 피함은 안 맞음, 막음은 맞음).
     /// 한 번도 안 맞으면 명중 0% 만. <paramref name="aim"/> 이면 타이밍 명중 띠의 것 — 크리티컬 대신 박자 안내를 첫 줄에 둔다.
     /// </summary>
-    internal string? ExpectedDamageText(UnitState a, UnitState t, WorkData w, bool aim = false)
+    /// <summary>지금 겨누는 대상 — 마우스 밑의 칠 수 있는 유닛(없으면 기본 공격 커서의 적). 겨누는 중이 아니면 null.</summary>
+    private UnitState? PreviewTarget()
     {
-        if (host._db is not { } db || a.Data == null || t.Data == null || !w.IsDamage) return null;
-        const int Rolls = 200;
-        var rng = new Random(12345);
+        if (_targetWork < 0 || _abilityMenu || !IsPlayerTurn || _turn < 0 || _turn >= host._units.Length || Work(_targetWork) is not { IsDamage: true } w) return null;
+        var user = host._units[_turn];
+        int at = host.UnitAtPoint(host._mouse.X, host._mouse.Y);
+        if (at >= 0 && host._units[at] is { Alive: true } t && t != user && !t.IsAlly && CanAimAtUnit(w, user, t)) return t;
+        if (_targetIsBasicAttack && _attackObject == null && _attackCursor >= 0 && _attackCursor < host._units.Length) return host._units[_attackCursor];
+        return null;
+    }
+
+    private (int Turn, UnitState Target, int Work, int Hp, int Soul, int Value)? _expectedCache;
+
+    /// <summary>겨누는 대상에게 들어갈 예상 피해(크리티컬 아닌 맞은 것의 가운데 값) — 막대 미리보기용, 같은 대상 · 같은 HP 면 다시 굴리지 않는다.</summary>
+    private int ExpectedDamage(UnitState t)
+    {
+        if (Work(_targetWork) is not { } w || _turn < 0) return 0;
+        var a = host._units[_turn];
+        if (_expectedCache is { } c && c.Turn == _turn && c.Target == t && c.Work == w.Id && c.Hp == t.Hp && c.Soul == a.Soul) return c.Value;
+        var (hits, _, _) = RollExpected(a, t, w, 60);
+        int value = 0;
+        if (hits.Count > 0) { hits.Sort(); value = hits[hits.Count / 2]; }
+        _expectedCache = (_turn, t, w.Id, t.Hp, a.Soul, value);
+        return value;
+    }
+
+    /// <summary>예상 피해 굴림 — 맞은 것 가운데 크리티컬이 아닌 피해들, 맞은 횟수, 셈의 바탕.</summary>
+    private (List<int> Hits, int Landed, (int Power, int Defense, bool Magic, int? Resist, bool Blocked)? Why) RollExpected(UnitState a, UnitState t, WorkData w, int rolls)
+    {
         var hits = new List<int>();
+        if (host._db is not { } db || a.Data == null || t.Data == null || !w.IsDamage) return (hits, 0, null);
+        var rng = new Random(12345);
         int landed = 0;
         (int Power, int Defense, bool Magic, int? Resist, bool Blocked)? why = null;
-        // 파트1 연 · 참은 타격 키의 식으로 친다 — 안내도 첫 키의 식으로 굴린다(fg-121).
         int? keySelector = host._scene.IsPart1 ? Part1Skill.FirstStrikeSelector(a, w) : null;
-        for (int i = 0; i < Rolls; i++)
+        for (int i = 0; i < rolls; i++)
         {
             Part1.LastHit = null;
             Part1.KeySelector = keySelector;
@@ -2254,6 +2299,15 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
             if (!crit) hits.Add(amount);
             if (Part1.LastHit is { } h && (why == null || why.Value.Blocked && !h.Blocked)) why = h;
         }
+        return (hits, landed, why);
+    }
+
+    internal string? ExpectedDamageText(UnitState a, UnitState t, WorkData w, bool aim = false)
+    {
+        if (host._db is not { } db || a.Data == null || t.Data == null || !w.IsDamage) return null;
+        const int Rolls = 200;
+        // 파트1 연 · 참은 타격 키의 식으로 친다 — 안내도 첫 키의 식으로 굴린다(fg-121).
+        var (hits, landed, why) = RollExpected(a, t, w, Rolls);
         string hitRate = $"명중 {landed * 100 / Rolls}%";
         if (hits.Count == 0) return aim ? $"{TimedHit.AimGuideFor(AimIsMagic(w))}\n{hitRate}" : null;
         hits.Sort();
@@ -2415,7 +2469,7 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
             // 회복은 떠오르지 않고 옛 HP 에서 새 HP 로 세어 올라간다(노랑).
             ShowNumber(t, host._db.T(159), HealColor2, rise: false, count: (before, t.Hp));
             ApplyAilments(a, t, w);
-            MarkBuffed(a, t, w);
+            MarkHealed(a, t, w, t.Hp - before);
             return;
         }
         // 격려(어빌리티 10) — 대상 SOUL 을 위력만큼 올린다(0x10091ae0). 공통 함수를 안 거쳐 19(소울 정지)도 무시하고, 최대치에서 자른다.
@@ -2790,7 +2844,13 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
         return action;
     }
 
-    internal void PlayAction(UnitState u, int action)
+    /// <summary>
+    /// 빠른 주문 시전(모드 &gt; 편의성, 원본에 없음, 사용자 요청) — 마법(준비 2·3·5·6)을 쓰기 전 시전 동작 6 · 15(마법진이 이 동작에 붙어 그려진다)를
+    /// 두 배로 튼다. 그 뒤의 기술 이펙트 · 판정은 원본 빠르기 그대로다.
+    /// </summary>
+    internal double CastRate(WorkData w, int action) => host._quickCast && w.Prepare is 2 or 3 or 5 or 6 && action is 6 or 15 ? 2 : 1;
+
+    internal void PlayAction(UnitState u, int action, double rate = 1)
     {
         double seconds = host._sprites.TryGetValue(u.ChrCode, out var sprite) ? sprite.ActionSeconds(action, u.Facing) : 0;
         if (Trace)
@@ -2800,7 +2860,8 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
                 $"{host._lastTime:F2} chr {u.ChrCode} action {action} facing {u.Facing} clip {(clip?.Id.ToString() ?? "none")} len {clip?.Length ?? 0} keys {clip?.Keys.Count ?? 0} seconds {seconds:F2}" + Environment.NewLine);
         }
         u.PlayAction(action, seconds > 0 ? seconds : 0.3);
-        host.ScheduleActionSounds(u, action);
+        u.AnimRate = rate;
+        host.ScheduleActionSounds(u, action, rate: rate);
     }
 
     internal void Popup(UnitState u, string text, uint color, float size = 18, int rise = 70)
@@ -2853,6 +2914,13 @@ internal sealed unsafe partial class BattleScene(GameWindow host)
         {
             host.FillRect(x - 1, y - 1, w + 2, 7, 0xC0000000);
             host.FillRect(x, y, w * u.Hp / u.MaxHp, 3, u.IsAlly ? 0xFF50D060 : 0xFFE05050);
+            // 겨누는 대상이면 예상 피해만큼 막대 끝을 깜빡이는 흰빛으로(사용자 요청: 마우스를 올리면 예상 피해를 막대로).
+            if (PreviewTarget() == u && ExpectedDamage(u) is > 0 and var dmg)
+            {
+                int after = Math.Max(0, u.Hp - dmg), from = w * after / u.MaxHp, to = w * u.Hp / u.MaxHp;
+                uint a = (uint)(150 + 105 * (0.5 + 0.5 * Math.Sin(host._lastTime * Math.PI * 4)));
+                if (to > from) host.FillRect(x + from, y, to - from, 3, a << 24 | 0xFFF0C0);
+            }
             if (u.MaxTp > 0) host.FillRect(x, y + 3, w * Math.Clamp(u.Tp, 0, u.MaxTp) / u.MaxTp, 2, 0xFFE8C040);
         }
         // 아군이면 막대 왼쪽에 작은 원 안의 레벨(사용자 요청) — 적은 안 보인다. 파트1 은 누적 경험치 ÷ 100(Part1Chr.Level — EXP 100 마다

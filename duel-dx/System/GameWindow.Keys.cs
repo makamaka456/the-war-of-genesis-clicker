@@ -261,7 +261,7 @@ internal sealed unsafe partial class GameWindow
     }
 
     /// <summary>모드·격자·체력바를 바꾸면 바로 적어 다음에 켤 때도 그대로 두게 한다.</summary>
-    internal void SaveSettings() => UserSettings.Save(new UserSettings(_allyAi, _showGrid, _showGauges, _zoomPercent, _viewW, _viewH, _showHints, Btl._showLevelUp, _dropJobExp, _showStatusBar, _gameSpeed, _talkPauseSeconds, _showSceneTag, _showChestContents, _fullSoulAtStart, Btl._difficulty, TuningScr._soulWeight, Sys._bgmVolume, Sys._seVolume, Sys._bgmOn, _talkClickFills, _skipEnemyAction, _sendStats, _statsAskedAt, _planetMarks, _skillMovies, _timedHit, _fullscreen, _battleZoomPercent, _bubbleScalePercent, _hiResUi, _highlightChests, _tachyrionRework, _fontScalePercent, _timedAim, _hiResMoses, _miniMap?.Folded ?? UserSettings.Current.MiniMapFolded, BattleScene.Part1Difficulty, _part1TurnVoice, _part1TurnOutline, _part1TutorialSave, _part1ChestRollAtStart, _eggChaosCube, _eggUnknownMap, _eggUnknownSeed, _quietFoeCamera, TuningScr._voiceVolume, _rightClickSkipsTalk, _part1TalkWaits, _openingMovie, TuningScr._talkVoiceVolume, _coverGhost, _mosesWarpMovie, _part1RouteMarks, _turnRegenNumbers, _brightCellFill, _rangeEdges, _part1FieldMarks, _temperatureDisplay, _talkWaits, _part1TurnButtons, TextRaster.Override ?? "", _part1PrivateerDays));
+    internal void SaveSettings() => UserSettings.Save(new UserSettings(_allyAi, _showGrid, _showGauges, _zoomPercent, _viewW, _viewH, _showHints, Btl._showLevelUp, _dropJobExp, _showStatusBar, _gameSpeed, _talkPauseSeconds, _showSceneTag, _showChestContents, _fullSoulAtStart, Btl._difficulty, TuningScr._soulWeight, Sys._bgmVolume, Sys._seVolume, Sys._bgmOn, _talkClickFills, _skipEnemyAction, _sendStats, _statsAskedAt, _planetMarks, _skillMovies, _timedHit, _fullscreen, _battleZoomPercent, _bubbleScalePercent, _hiResUi, _highlightChests, _tachyrionRework, _fontScalePercent, _timedAim, _hiResMoses, _miniMap?.Folded ?? UserSettings.Current.MiniMapFolded, BattleScene.Part1Difficulty, _part1TurnVoice, _part1TurnOutline, _part1TutorialSave, _part1ChestRollAtStart, _eggChaosCube, _eggUnknownMap, _eggUnknownSeed, _quietFoeCamera, TuningScr._voiceVolume, _rightClickSkipsTalk, _part1TalkWaits, _openingMovie, TuningScr._talkVoiceVolume, _coverGhost, _mosesWarpMovie, _part1RouteMarks, _turnRegenNumbers, _brightCellFill, _rangeEdges, _part1FieldMarks, _temperatureDisplay, _talkWaits, _part1TurnButtons, TextRaster.Override ?? "", _part1PrivateerDays, _part1CoverGhost, _part1MoveCandidates, _part1AskEndTurn, _quickCast, _part1ButtonsAt?.X ?? -1, _part1ButtonsAt?.Y ?? -1));
 
     /// <summary>항행의 행성 고르기에서 전투·필드 장소가 있는 행성을 표시하나 — 모드 > 편의성(기본 켬, 원본에 없다).</summary>
     internal bool _planetMarks = UserSettings.Current.PlanetMarks;
@@ -382,7 +382,7 @@ internal sealed unsafe partial class GameWindow
     internal bool _part1TurnOutline = UserSettings.Current.Part1TurnOutline;
     internal const int MenuPart1TurnOutline = 1168;
 
-    /// <summary>기둥 · 벽 · 건물 · 맵 물체(파트2 는 맵 덧그림)에 가려진 유닛(과 체력바)을 반투명으로 비쳐 보이나 — 모드 > 일반 > 가려진 캐릭터 반투명(원본에 없음, 사용자 요청 fa-84, 기본 끔, Part1MapObjects.GhostOver).</summary>
+    /// <summary>기둥 · 벽 · 건물 · 맵 물체(파트2 는 맵 덧그림)에 가려진 유닛(과 체력바)을 반투명으로 비쳐 보이나 — 모드 > 일반 > 파트2 가려진 캐릭터 반투명(원본에 없음, 사용자 요청 fa-84, 기본 끔, Part1MapObjects.GhostOver). 파트1 판은 <see cref="_part1CoverGhost"/>.</summary>
     internal bool _coverGhost = UserSettings.Current.CoverGhost;
     internal const int MenuCoverGhost = 1701;
 
@@ -423,6 +423,25 @@ internal sealed unsafe partial class GameWindow
     internal bool _part1PrivateerDays = UserSettings.Current.Part1PrivateerDays;
     internal const int MenuPart1PrivateerDays = 1710;
 
+    /// <summary>파트1 판에서 맵 띠 · 물체에 가려진 유닛을 반투명으로 비추나 — 모드 > 일반(버그 리포트 #170~#173, 기본 켬). 파트2 는 <see cref="_coverGhost"/>.</summary>
+    internal bool _part1CoverGhost = UserSettings.Current.Part1CoverGhost;
+    internal const int MenuPart1CoverGhost = 1711;
+
+    /// <summary>파트1 챕터 지도 이동 고르기에서 다른 갈 곳도 회색으로 보이나 — 모드 > 편의성(원본에 없음, 사용자 요청, 기본 켬).</summary>
+    internal bool _part1MoveCandidates = UserSettings.Current.Part1MoveCandidates;
+    internal const int MenuPart1MoveCandidates = 1712;
+
+    /// <summary>파트1 챕터 지도에서 이동 뒤 할 일이 없으면 턴종료를 묻나 — 모드 > 편의성(원본에 없음, 사용자 요청, 기본 켬).</summary>
+    internal bool _part1AskEndTurn = UserSettings.Current.Part1AskEndTurn;
+    internal const int MenuPart1AskEndTurn = 1713;
+
+    /// <summary>빠른 주문 시전 — 마법을 쓰기 전 시전 동작 · 마법진을 두 배로(모드 > 편의성, 원본에 없음, 사용자 요청, 기본 끔).</summary>
+    internal bool _quickCast = UserSettings.Current.QuickCast;
+
+    /// <summary>파트1 지도 단추 상자 자리(Part1ChapterScreen.ButtonsOrigin) — null 이면 처음 자리.</summary>
+    internal (int X, int Y)? _part1ButtonsAt = UserSettings.Current.Part1ButtonsX >= 0 ? (UserSettings.Current.Part1ButtonsX, UserSettings.Current.Part1ButtonsY) : null;
+    internal const int MenuQuickCast = 1714;
+
     /// <summary>설정 > 화면 > 글꼴 — 누르면 설치된 글꼴을 고르는 창(<see cref="FontPickDialog"/>, 버그 리포트 #144).</summary>
     internal const int MenuFontFace = 1810;
 
@@ -451,7 +470,7 @@ internal sealed unsafe partial class GameWindow
     internal double _talkPauseSeconds = UserSettings.Current.TalkPauseSeconds;
 
     /// <summary>화면 왼쪽 아래 장면 번호를 보이나 — 설정 > 장면 번호 보이기.</summary>
-    internal bool _showSceneTag = UserSettings.Current.ShowSceneTag;
+    internal bool _showSceneTag = UserSettings.Current.SceneTagOn;
 
     /// <summary>그 값에 해당하는 메뉴 줄 — 목록에 없는 값(settings.json 을 손으로 고친 것)이면 −1(아무 줄도 체크 안 함).</summary>
     internal static int TalkPauseIndex(double seconds) =>
@@ -712,7 +731,27 @@ internal sealed unsafe partial class GameWindow
                 break;
             case MenuCoverGhost:
                 _coverGhost = !_coverGhost;
-                Toast(_coverGhost ? "구조물에 가려진 캐릭터를 반투명으로 비춥니다" : "구조물에 가려진 캐릭터를 원본대로 가립니다");
+                Toast(_coverGhost ? "파트2 구조물에 가려진 캐릭터를 반투명으로 비춥니다" : "파트2 구조물에 가려진 캐릭터를 원본대로 가립니다");
+                SaveSettings();
+                break;
+            case MenuQuickCast:
+                _quickCast = !_quickCast;
+                Toast(_quickCast ? "마법을 쓰기 전 주문 시전(마법진)을 두 배 빠르게 합니다" : "주문 시전을 원본 빠르기로 합니다");
+                SaveSettings();
+                break;
+            case MenuPart1AskEndTurn:
+                _part1AskEndTurn = !_part1AskEndTurn;
+                Toast(_part1AskEndTurn ? "파트1 지도에서 할 일이 없으면 턴종료를 묻습니다" : "파트1 지도 턴종료는 손으로 누릅니다");
+                SaveSettings();
+                break;
+            case MenuPart1MoveCandidates:
+                _part1MoveCandidates = !_part1MoveCandidates;
+                Toast(_part1MoveCandidates ? "파트1 지도에서 이동할 수 있는 곳을 모두 회색으로 표시합니다" : "파트1 지도 이동 표지를 원본대로 하나만 둡니다");
+                SaveSettings();
+                break;
+            case MenuPart1CoverGhost:
+                _part1CoverGhost = !_part1CoverGhost;
+                Toast(_part1CoverGhost ? "파트1 구조물에 가려진 캐릭터를 반투명으로 비춥니다" : "파트1 구조물에 가려진 캐릭터를 원본대로 가립니다");
                 SaveSettings();
                 break;
             case MenuPart1TurnOutline:

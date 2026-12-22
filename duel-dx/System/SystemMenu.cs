@@ -182,6 +182,7 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
         host.Mos._mosesOpen = false;
         host.Mos._mosesPage = -1;
         host.EpisodesScr._episodesOpen = false;          // 연대표에서 EXIT GAME — 연대표 장면을 끝낸다(0x10106530, 감사 F3)
+        host._mixer.StopEffect(BattleScene.Part1LoopSoundTag);   // 전투 사건이 건 되풀이 효과음 — 판을 끝내지 않고 나가면 타이틀에서도 울렸다(버그 리포트 #169)
         host._battleLoaded = false;
         host.ResizeBoard(TitleBoardCols, TitleBoardRows);
         host.TitleScr.OpenTitle();
@@ -197,12 +198,11 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
 
         bool OnConfirmClick()
         {
-            var confirm = _confirm!;
             var (cx, cy, cw, ch) = ConfirmRect();
             if (by >= cy + ch - 34 && by < cy + ch - 8)
             {
-                if (bx >= cx + cw / 2 - 86 && bx < cx + cw / 2 - 10) { _confirm = null; bool slots = host.SlotsScr.SlotsOpen; confirm.Value.Yes(); if (!slots || !host.SlotsScr.SlotsOpen) _systemMenuReturn = false; return true; }
-                if (bx >= cx + cw / 2 + 10 && bx < cx + cw / 2 + 86) { _confirm = null; ReturnToSystemMenu(); return true; }
+                if (bx >= cx + cw / 2 - 86 && bx < cx + cw / 2 - 10) { ConfirmYes(); return true; }
+                if (bx >= cx + cw / 2 + 10 && bx < cx + cw / 2 + 86) { ConfirmNo(); return true; }
             }
             return true;
         }
@@ -481,14 +481,7 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
             return;
         }
         // 「배경음악」 체크 상자 — (78,120) 언저리.
-        if (bx >= x + 70 && bx < x + 200 && by >= y + 116 && by < y + 134)
-        {
-            _bgmOn = !_bgmOn;
-            if (!_bgmOn) host._mixer.StopMusic();   // 곡 번호는 남긴다 — 켜면 되살린다
-            else if (host._musicId > 0) host.PlayMusicFile(host._musicId, loop: true);
-            host.SaveSettings();
-            return;
-        }
+        if (bx >= x + 70 && bx < x + 200 && by >= y + 116 && by < y + 134) { ToggleBgm(); return; }
         // 닫으면 메뉴로 돌아간다 — 다른 하위 창과 같다(0x100e39f0 → vt+0xcc, ba-20 G22). 전에는 메뉴까지 닫혔다.
         if (bx >= x + VolumeW - 24 && by < y + 26 || by >= y + VolumeH - 30) { _volumeWindow = false; ReturnToSystemMenu(); }
     }
@@ -498,6 +491,27 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
     /// S.E 는 음성의 선형 크기이고, Snd 효과음은 <see cref="SndGain"/> 이 막대 1점당 −0.5 dB 로 셈한다(V3). 시작 때도 한 번 부른다(V2).
     /// 파트1 곡 · 효과음은 파트1 원본 법(<see cref="GameWindow.Part1Gain"/>)으로 바꿔 셈한다.
     /// </summary>
+    /// <summary>
+    /// 설정 창 「게임」 갈래의 음량 줄 — 음량 창과 같은 값(5~100, 5 씩)을 바꾼다. 음량 창은 시스템 메뉴에만 있어 파트1 은 전투에서만 열렸다 —
+    /// 타이틀 · 챕터 지도 · 마을에서도 바꾸게 메뉴 막대의 설정 창에 둔다(버그 리포트 #168).
+    /// </summary>
+    internal void StepVolume(bool bgm, int delta)
+    {
+        if (bgm) _bgmVolume = Math.Clamp(_bgmVolume + 5 * delta, 5, 100);
+        else _seVolume = Math.Clamp(_seVolume + 5 * delta, 5, 100);
+        ApplyVolumes();
+        host.SaveSettings();
+    }
+
+    /// <summary>「배경음악」 켜고 끄기 — 끄면 음악을 멈추고 켜면 지금 곡을 다시 튼다(곡 번호는 남긴다). 음량 창 · 설정 창이 같이 쓴다.</summary>
+    internal void ToggleBgm()
+    {
+        _bgmOn = !_bgmOn;
+        if (!_bgmOn) host._mixer.StopMusic();
+        else if (host._musicId > 0) host.PlayMusicFile(host._musicId, loop: true);
+        host.SaveSettings();
+    }
+
     internal void ApplyVolumes()
     {
         host._mixer.MusicVolume = host.MusicVolumeFor(host._musicId);   // 파트1 곡은 파트1 원본 법(버그 리포트 #60)
@@ -531,11 +545,45 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
 
     // ── 확인 창 ──────────────────────────────────────────────────────────────
 
+    /// <summary>확인 창의 초점 단추 — 0 예 · 1 아니오. 창이 새로 뜨면 「예」(사용자 요청: 커서가 예에 있고 Space 로 누르게).</summary>
+    private int _confirmFocus;
+    private object? _confirmShown;
+
+    private void ConfirmYes()
+    {
+        if (_confirm is not { } confirm) return;
+        _confirm = null;
+        bool slots = host.SlotsScr.SlotsOpen;
+        confirm.Yes();
+        if (!slots || !host.SlotsScr.SlotsOpen) _systemMenuReturn = false;
+    }
+
+    private void ConfirmNo()
+    {
+        _confirm = null;
+        ReturnToSystemMenu();
+    }
+
+    /// <summary>확인 창 키 — ←/→(A/D · Tab)로 단추를 옮기고 Enter · Space 로 누른다. Esc 는 아니오. 창이 떠 있으면 다른 키는 삼킨다.</summary>
+    internal bool OnConfirmKey(int key)
+    {
+        if (_confirm is not { } confirm) return false;
+        if (!ReferenceEquals(_confirmShown, confirm.Yes)) { _confirmShown = confirm.Yes; _confirmFocus = 0; }
+        switch (key)
+        {
+            case Native.Win32.VK_LEFT or Native.Win32.VK_RIGHT or Native.Win32.VK_TAB or 'A' or 'D': _confirmFocus ^= 1; break;
+            case Native.Win32.VK_RETURN or Native.Win32.VK_SPACE: if (_confirmFocus == 0) ConfirmYes(); else ConfirmNo(); break;
+            case Native.Win32.VK_ESCAPE: ConfirmNo(); break;
+        }
+        return true;
+    }
+
     internal (int X, int Y, int W, int H) ConfirmRect()
     {
         // 높이는 본문 줄 수에 맞춘다 — 고정 120 이면 세 줄짜리 전직 확인(「…사라집니다 / 전직할까요?」)의 끝 줄이 단추에 가렸다.
-        int textH = _confirm is { } cf ? host.UiGetText(cf.Text, White).H : 16;
-        int w = 340, h = Math.Max(120, 48 + textH + 14 + 34);
+        var (_, textW, textH) = _confirm is { } cf ? host.UiGetText(cf.Text, White) : ([], 200, 16);
+        // 너비는 글에 맞춘다(좌우 여백 32, 단추 둘이 드는 220 ~ 340) — 늘 340 이면 짧은 글의 좌우가 너무 비었다(사용자 보고).
+        int w = Math.Clamp(textW + 64, 220, 340), h = Math.Max(120, 48 + textH + 14 + 34);
         return (host._camX + (host.ViewWidth - w) / 2, host._camY + (host.ViewHeight - h) / 2, w, h);
     }
 
@@ -547,10 +595,16 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
         var (_, tw, _) = host.UiGetText(confirm.Text, White);
         host.UiText(confirm.Text, x + (w - tw) / 2, y + 48, White);
 
+        if (!ReferenceEquals(_confirmShown, confirm.Yes)) { _confirmShown = confirm.Yes; _confirmFocus = 0; }
+        int k = 0;
         foreach (var (bx, label) in new (int, string)[] { (x + w / 2 - 86, "예"), (x + w / 2 + 10, "아니오") })
         {
-            host.UiFill(bx, y + h - 34, 76, 26, StatusScreen.HeadBg);
-            host.UiStroke(bx, y + h - 34, 76, 26, StatusScreen.BoxLine);
+            int i = k++;
+            var (mx, my) = host._mouse;
+            if (mx >= bx && mx < bx + 76 && my >= y + h - 34 && my < y + h - 8) _confirmFocus = i;   // 마우스를 올리면 초점도 그리로
+            bool on = _confirmFocus == i;
+            host.UiFill(bx, y + h - 34, 76, 26, on ? 0xFF4A6AC8 : StatusScreen.HeadBg);
+            host.UiStroke(bx, y + h - 34, 76, 26, on ? 0xFFFFE080 : StatusScreen.BoxLine);
             var (_, lw, _) = host.UiGetText(label, White);
             host.UiText(label, bx + (76 - lw) / 2, y + h - 30, White);
         }
@@ -1255,7 +1309,7 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
             _systemMenu = false;
             if (state.SceneKind == 7) host.Part1TitleScr.LoadTimelineSave();   // 연대표 세이브(파트1)
             else host.Part1TitleScr.LoadChapterSave();
-            host.Toast($"불러왔습니다 — {state.SavedAt}");
+            // 「불러왔습니다 — 시각」 알림은 띄우지 않는다(사용자 요청).
             return true;
         }
         // 연대표(장면 7) 세이브는 전투판이 비어 있어도 된다 — 새 게임 직후에는 아직 전투가 없다.
@@ -1300,7 +1354,7 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
             host.StopMusic();
             host.EpisodesScr.OpenEpisodes();
             _restoreVersion = SaveVersion;
-            host.Toast($"불러왔습니다 — {state.SavedAt}");
+            // 「불러왔습니다 — 시각」 알림은 띄우지 않는다(사용자 요청).
             return true;
         }
         // 지금 챕터를 되살린다 — 전투가 끝나면 OpenMoses 가 이 챕터로 돌아간다. 모세스 세이브는 아래에서 OpenMoses 가 다시 정한다.
@@ -1577,7 +1631,7 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
                 host.Mos.ShowMosesBackground(host.Mos.MosesSystem()?.Background ?? 70);
             }
             _restoreVersion = SaveVersion;
-            host.Toast($"불러왔습니다 — {state.SavedAt}");
+            // 「불러왔습니다 — 시각」 알림은 띄우지 않는다(사용자 요청).
             return true;
         }
         // 타이틀·모세스·필드에서 불러왔으면 그 화면을 내리고 전투 음악으로 바꾼다 — 모세스에서 전투 세이브를 부르면
@@ -1602,7 +1656,7 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
         }
         host.LoadRosterSprites();
         _restoreVersion = SaveVersion;
-        host.Toast($"불러왔습니다 — {state.SavedAt}");
+        // 「불러왔습니다 — 시각」 알림은 띄우지 않는다(사용자 요청).
         return true;
     }
 
