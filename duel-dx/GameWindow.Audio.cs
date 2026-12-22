@@ -448,7 +448,15 @@ internal sealed unsafe partial class GameWindow
                 // 파트1 곡(BGM 20000 + n)은 사용자의 파트1 폴더 BGMs 에서 풀어 쓴다.
                 if (id >= Part1Game.BgmBase)
                 {
-                    var part1 = CachedClip(id) ?? Part1CdMusic.Music(id - Part1Game.BgmBase, BattleScene.Trace ? _backgroundTrace.Enqueue : null);   // 곡 15 · 29 는 시디 트랙(0x100094a0)
+                    PcmSound? part1;
+                    // 한 곡을 푸는 데 수십 MB 가 든다 — 곡이 잇따라 바뀌면 겹쳐 풀지 않게 줄을 세우고, 그새 다른 곡을 걸었으면 안 푼다(3초 넘게 막히면 그냥 푼다).
+                    bool alone = Monitor.TryEnter(_musicDecode, 3000);
+                    try
+                    {
+                        if (request != Volatile.Read(ref _musicRequest)) return;
+                        part1 = CachedClip(id) ?? Part1CdMusic.Music(id - Part1Game.BgmBase, BattleScene.Trace ? _backgroundTrace.Enqueue : null);   // 곡 15 · 29 는 시디 트랙(0x100094a0)
+                    }
+                    finally { if (alone) Monitor.Exit(_musicDecode); }
                     if (request != Volatile.Read(ref _musicRequest)) return;
                     if (part1 == null) { _mixer.StopMusic(); return; }
                     _mixer.MusicVolume = MusicVolumeFor(id);
@@ -463,7 +471,12 @@ internal sealed unsafe partial class GameWindow
                 // 곡 파일이 없으면 조용하다(Btl 0014 의 머리 곡 5 — 원본은 무음) — 전에는 앞 곡이 계속 났다(ba-21 sound D10).
                 if (!File.Exists(path)) { if (request == Volatile.Read(ref _musicRequest)) _mixer.StopMusic(); return; }
                 // 이미 풀어 둔 곡(승패 곡 3392·55 는 결과가 설 때 길이를 재느라 푼다)은 다시 풀지 않는다 — 1~2초 무음이 없다(ba-21 sound D7).
-                var pcm = CachedClip(id) ?? BinkAudio.Open(path).Decode();
+                PcmSound pcm;
+                lock (_musicDecode)
+                {
+                    if (request != Volatile.Read(ref _musicRequest)) return;
+                    pcm = CachedClip(id) ?? BinkAudio.Open(path).Decode();
+                }
                 if (request != Volatile.Read(ref _musicRequest)) return;
                 // 푸는 동안 517 페이드가 크기를 옮겼을 수 있다 — 지금 크기로 튼다(B.G.M 설정은 믹서가 곱한다).
                 _mixer.MusicVolume = MusicVolumeFor(id);
@@ -478,6 +491,9 @@ internal sealed unsafe partial class GameWindow
 
     /// <summary>다 풀린(믹서에 넘긴 · 못 찾은) 마지막 곡 걸기 번호표 — <see cref="_musicRequest"/> 와 다르면 아직 푸는 중.</summary>
     private int _musicReady;
+
+    /// <summary>곡 풀기 줄 — 한 번에 한 곡만 푼다.</summary>
+    private readonly object _musicDecode = new();
 
     /// <summary>소리 없이 건 곡(소리 끔 · BGM 꺼짐) — (번호표, 곡, 되풀이, 건 때). 곡 시계 <see cref="MusicTrack"/> 가 길이로 돈다.</summary>
     private (int Request, int Id, bool Loop, long Start)? _silentTrack;
@@ -520,6 +536,10 @@ internal sealed unsafe partial class GameWindow
 
     /// <summary>이미 푼 대사 소리(BGM 번호 → 소리) — 행동 500 이 같은 것을 두 번 풀지 않게.</summary>
     internal readonly Dictionary<int, PcmSound> _eventVoices = [];
+#if ANDROID
+    /// <summary>한 번 들은 대사 음성을 끝까지 쥐던 것(이야기 장면 예순 개에 75 MB) — 오래된 것부터 버린다.</summary>
+    private readonly MemoryCap<PcmSound> _voiceCap = new(16L << 20, p => 2L * p.Samples.Length);
+#endif
 
     /// <summary>
     /// 전투 이벤트 행동 500 — <c>BGM\NNNN.bgm</c> 을 <b>한 번</b> 틀고 그 소리가 끝날 때까지 이벤트를 멈춘다.
@@ -617,7 +637,11 @@ internal sealed unsafe partial class GameWindow
                 if (File.Exists(path)) pcm = BinkAudio.Open(path).Decode();
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or DirectoryNotFoundException) { }
+#if ANDROID
+            if (pcm != null) lock (_eventVoices) { _eventVoices[id] = pcm; _voiceCap.Touch(id); _voiceCap.Trim(_eventVoices); }
+#else
             if (pcm != null) lock (_eventVoices) _eventVoices[id] = pcm;
+#endif
             then(pcm);
         });
     }

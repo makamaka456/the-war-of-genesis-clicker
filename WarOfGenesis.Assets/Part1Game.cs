@@ -879,7 +879,7 @@ public static class Part1Game
         for (int i = 0; i < coefCount; i++) coef[i] = (BitConverter.ToInt16(wav, fmt + 22 + 4 * i), BitConverter.ToInt16(wav, fmt + 24 + 4 * i));
         if (channels is < 1 or > 2 || blockAlign < 7 * channels || coefCount == 0) return wav;
 
-        var pcm = new List<short>();
+        var pcm = new List<short>(Math.Max(0, (dataLen / blockAlign + 1) * perBlock * channels));   // 미리 잡는다 — 늘려 가면 긴 곡에서 두세 벌이 된다
         for (int block = data; block + 7 * channels <= data + dataLen; block += blockAlign)
         {
             int end = Math.Min(block + blockAlign, data + dataLen), p = block;
@@ -907,7 +907,7 @@ public static class Part1Game
                 }
         }
 
-        using var ms = new MemoryStream();
+        using var ms = new MemoryStream(44 + pcm.Count * 2);
         using var w = new BinaryWriter(ms);
         int bytes = pcm.Count * 2;
         w.Write("RIFF"u8); w.Write(36 + bytes); w.Write("WAVE"u8);

@@ -141,7 +141,7 @@ public sealed class BinkAudio
         }
 
         int keep = (int)Math.Min(output.Count, reportedSamples - reportedSamples % Info.Channels);
-        return new PcmSound(output.GetRange(0, keep).ToArray(), Info.SampleRate, Info.Channels);
+        return new PcmSound(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(output)[..keep].ToArray(), Info.SampleRate, Info.Channels);   // GetRange 를 거치면 한 곡이 세 벌이 된다
     }
 
     /// <summary>binkaudio.c 의 RDCT 갈래 — 스테레오도 채널을 한 줄로 번갈아 담아 한 번에 변환한다. 영상 소리도 이것으로 묶음마다 푼다(<see cref="BinkPlayback"/>).</summary>

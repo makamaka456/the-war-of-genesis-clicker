@@ -357,7 +357,7 @@ internal sealed unsafe class HiCanvas(GameWindow host) : IDisposable
         // 텍스처가 너무 쌓이면 통째로 비운다(지나간 글 · 움직이는 그림의 장들) — 다음 틀부터 쓰는 것만 다시 올린다.
 #if ANDROID
         // 폰은 장수만이 아니라 크기로도 — 큰 그림 천 장이면 100 MB 가 넘는다.
-        if (_texPixels > 16_000_000) { foreach (var t in _textures.Values) t.Dispose(); _textures.Clear(); }
+        if (_texPixels > 10_000_000) { foreach (var t in _textures.Values) t.Dispose(); _textures.Clear(); }
         if (_textures.Count == 0) _texPixels = 0;
 #endif
         if (_textures.Count > 1500) { foreach (var t in _textures.Values) t.Dispose(); _textures.Clear(); }

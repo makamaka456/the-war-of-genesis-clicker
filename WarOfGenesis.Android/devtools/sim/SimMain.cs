@@ -160,6 +160,98 @@ internal static class SimMain
         Log($"필드 전수 — 파트{part} {from}~{id - 1}, {opened}개 엶, 이상 {bad}{(done ? "" : " (시간이 다 됐다)")}{(game.IsAlive ? "" : $" — 게임이 죽었다: 필드 {id}")}");
     }
 
+    /// <summary>
+    /// 파트2 이야기 자동 진행 — 새 게임 → 연대표에서 열린 에피소드 → 챕터의 장소(전투 · 장면) → 챕터 끝 → 연대표 … 를 스스로 돈다.
+    /// 전투는 적을 쓰러뜨려 이긴다(사건은 돈다). 안 끝나는 전투 · 갈 곳 없는 챕터는 적고 건너뛴다.
+    /// </summary>
+    private static void Story2(double limit, Thread game)
+    {
+        using var ran1 = new ManualResetEventSlim();
+        void OnGame(Action a) { ran1.Reset(); PlatformHost.RunOnGame(() => { try { a(); } catch (Exception ex) { Log("로봇 예외: " + ex); } finally { ran1.Set(); } }); ran1.Wait(5000); }
+        var end = DateTime.UtcNow.AddSeconds(limit);
+        bool started = false, done = false; string at = ""; double since = 0; int killed = 0, stuck = 0, battles = 0, fields = 0, chapters = 0, idle = 0, lastPlace = -1, overs = 0; bool title = false; double nextAt = 0;
+        void Step()
+        {
+            var g = GameWindow._active!;
+            title = started && g.TitleScr._titleOpen;
+            if (g.Cut.Playing) return;                       // 영상은 아래 Enter 로 넘긴다
+            if (g._loading || g.SceneFading || g._afterFadeOut != null) return;
+            if (!started) { started = true; g.TitleScr.RunTitleButton(0); Log("파트2 이야기 — 새 게임"); return; }
+            g.Sys._confirm = null;
+            if (g.Fld._fieldChoices is { Count: > 0 } picks) { g.Fld.ScriptVars[g.Fld._fieldChoiceVar] = (byte)Random.Shared.Next(1, picks.Count + 1); g.Fld._fieldChoices = null; return; }
+            bool moses = g.Mos._mosesOpen, field = g.FieldOpen, epi = g.EpisodesScr._episodesOpen;
+            string now = epi ? "연대표" : field ? $"장면 {g.Fld._field?.Id}" : moses ? $"챕터 {g.Mos._mosesChp?.Id}" : g.TitleScr._titleOpen ? "타이틀" : $"전투 {g._scene.Id}";
+            if (now != at)
+            {
+                if (!epi && !moses && !g.TitleScr._titleOpen) { if (field) fields++; else battles++; }
+                at = now; since = g._lastTime; killed = 0; GameWindow.TestRunTrace("story2 " + now + (moses ? " 갈 곳 " + Places(g).Count : ""));
+            }
+            double stay = g._lastTime - since;
+            if (g._lastTime < nextAt) return;
+            nextAt = g._lastTime + 0.5;
+            if (epi)
+            {
+                var list = g.EpisodesScr.Episodes();
+                int i = list.FindIndex(e => g.EpisodesScr.EpisodeOpen(e) && !g.EpisodesScr._episodesPicked.Contains(e.No));
+                if (i < 0) { Log($"이야기 끝 — 열린 에피소드를 다 했다(고른 것 {string.Join(",", g.EpisodesScr._episodesPicked.Order())} / 모두 {list.Count})"); done = true; return; }
+                g.EpisodesScr._episodeTop = list[i].No / 2;
+                var (ox, oy) = g.Mos.MosesOrigin(); var (x, y) = g.EpisodesScr.EpisodeCell(list[i].No);
+                g.EpisodesScr.OnEpisodesClick(ox + x + 20, oy + y + 20);
+                g.EpisodesScr.OnEpisodesClick(ox + x + 20, oy + y + 20);
+                chapters++; Log($"에피소드 {list[i].No} → 챕터 {list[i].Chapter} (게임 시계 {g._lastTime:F0}초)");
+                return;
+            }
+            if (g.TitleScr._titleOpen)
+            {
+                // 고르기를 잘못해 게임 오버가 됐거나 전투에서 졌다 — 그 장소를 다시 간다(고르기는 아무거나라 다음에는 다를 수 있다).
+                if (stay < 3) return;
+                Log($"타이틀로 나왔다(게임 오버) — 챕터 {g.Mos._mosesChp?.Id} 장소 {lastPlace} 를 다시 한다"); overs++;
+                g.TitleScr._titleOpen = false;
+                if (g.Mos._mosesChp is { } again) { g.Mos._placesUsed.Remove((again.Id, lastPlace)); g.Mos.OpenMoses(); } else g.EpisodesScr.OpenEpisodes();
+                return;
+            }
+            if (field)
+            {
+                if (stay > FieldLimit) { Log($"안끝남 장면 {g.Fld._field?.Id} 사건 {g.Fld._fieldEvent}@{g.Fld._fieldPc}"); stuck++; g.Fld.LeaveField(); }
+                return;
+            }
+            if (moses)
+            {
+                if (g.Sys.ChapterEventRunning) { idle = 0; if (stay > FieldLimit) { Log($"안끝남 {now} 사건 {g.Fld._fieldEvent}@{g.Fld._fieldPc}"); stuck++; Leave(g); } return; }
+                if (g.Mos._mosesFade > 0 || g.Mos._mosesSystemSwitch != null) return;
+                var places = Places(g);
+                if (places.Count > 0) { idle = 0; at = ""; lastPlace = places[0].No; g.Mos.MosesEnterPlace(places[0].Value, places[0].No); return; }
+                // 갈 곳이 없다 — 행성 방문 · 편지 읽기로 열리는 사건을 돌려 본다.
+                if (g.Mos._mosesChp is not { } chp) return;
+                if (idle < 3) { idle++; foreach (var p in chp.Planets) g.Mos._planetVisits.Add((chp.Id, p.No)); g.Mos.DeliverMail(); foreach (int m in g.Mos._mailbox) g.Mos._mailRead.Add(m); return; }
+                if (idle++ < 40) { if (idle % 12 == 0) g.Mos.OpenMoses(); return; }
+                Log($"막힘 {now} — 남은 장소 {string.Join(" ", chp.Places.Where(p => !g.Mos.PlaceUsed(p) && p.Kind != ChapterFile.PlaceKind.Shop && !g.Mos._autoPlacesDone.Contains((chp.Id, p.No))).Select(p => $"{p.No}:{p.Value}{(p.Auto != 0 ? "자동" : "")}[{string.Join(",", p.Conditions.Select(c => c.ToString()))}]"))}");
+                stuck++; Leave(g);
+                return;
+            }
+            // 전투
+            var b = g.Btl;
+            if (b._deployOpen) { b.FinishDeploy(); return; }
+            if (b._outcome.Length > 0 || b._runningEvent >= 0 || g.Tlk._talk != null) { if (stay > 1200) { Log($"안끝남 {now} 결과 '{b._outcome}' 사건 {b._runningEvent}"); stuck++; b._outcome = "승리"; b.LeaveFinishedBattleNow(); since = g._lastTime; } return; }
+            if (stay > killed * 60 + 3 && killed < 12) { killed++; foreach (var u in g._units.Where(u => u.Side != 4 && !u.IsAlly && u.Alive && u.OnField).ToList()) b.KillUnit(u);
+                // 칸에 닿아야 이기는 전투(조건 402) — 내 편을 한 사람씩 그 칸에 세워 본다.
+                if (killed > 1 && b._events.SelectMany(e => e.Conditions).Where(c => c.Code == 402).ToList() is { Count: > 0 } goals && g._units.Where(u => u.Side == 4 && u.Alive && u.OnField).ToList() is { Count: > 0 } mine)
+                {
+                    var c = goals[killed / 2 % goals.Count]; mine[killed % mine.Count].WarpTo(Math.Min(c.Args[2], c.Args[4]), Math.Min(c.Args[3], c.Args[5]));
+                }
+                b.CheckOutcome(); }
+            else if (stay > 750) { Log($"안끝남 {now} — 적을 다 쓰러뜨려도 안 끝난다(차례 {b._turnNo}) → 이긴 것으로 나간다"); stuck++;
+                foreach (var e in b._events.Where(e => e.Actions.Any(x => x.Code is 6 or 10 or 11 or 102))) Log($"     사건 {e.Index} 조건 {string.Join(" ", e.Conditions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))} → {string.Join(" ", e.Actions.Where(x => x.Code is 6 or 10 or 11 or 102 or 103).Select(c => $"{c.Code}({string.Join(",", c.Args)})"))}");
+                foreach (var x in b._events.Where(e => e.Actions.Any(x => x.Code is 6 or 10 || x.Code == 11 && x.Args[0] != 3)).SelectMany(e => e.Actions).Where(x => x.Code == 102)) g.FlagSt._flags[x.Args[0]] = (byte)x.Args[1];   // 이긴 사건이 세웠을 깃발
+                b.ScriptedDestinationOnWipe(); b._outcome = "승리"; b.LeaveFinishedBattleNow(); since = g._lastTime; }
+        }
+        void Leave(GameWindow g) { idle = 0; g.EpisodesScr._chapterDone = true; g.Mos.OpenMoses(); }
+        static List<ChapterFile.Place> Places(GameWindow g) => g.Mos._mosesChp is not { } chp ? [] :
+            [.. chp.Planets.SelectMany(p => p.Places).Select(chp.PlaceOf).OfType<ChapterFile.Place>().Where(p => p.Auto == 0 && !g.Mos.PlaceUsed(p) && g.FlagSt.PlaceOpen(p) && p.Kind != ChapterFile.PlaceKind.Shop)];
+        while (!done && game.IsAlive && DateTime.UtcNow < end) { OnGame(Step); if (title) { Thread.Sleep(5); continue; } PlatformHost.Key(Win32.VK_RETURN, true); PlatformHost.Key(Win32.VK_RETURN, false); Thread.Sleep(5); }
+        Log($"파트2 이야기 — 에피소드 {chapters} · 전투 {battles} · 장면 {fields} · 게임 오버 {overs} · 막힘 {stuck}{(done ? "" : $" (시간이 다 됐다, {at})")}{(game.IsAlive ? "" : " — 게임이 죽었다: " + at)}");
+    }
+
     /// <summary>디스크가 차 있는 때의 세이브 — 옛 방식(File.WriteAllText)은 앞 세이브를 잃고 SafeFile 은 남기나. 거의 찬 작은 디스크 자리를 준다.</summary>
     private static void FullDisk(string dir)
     {
@@ -368,7 +460,9 @@ internal static class SimMain
                     foreach (var e in evs ?? []) Log($"[{line}] 사건 {e.Index} ×{e.MaxFire} 조건 {string.Join(" ", e.Conditions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))} → {string.Join(" ", e.Actions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))}");
                     break;
                 case "fields": Fields(I(1), I(2), I(3), p.Length > 4 ? I(4) : 60, game); break;   // 필드 전수 파트 from to [초]
+                case "story2": Story2(double.Parse(p[1]), game); break;   // 파트2 이야기 자동 진행 [초]
                 case "fulldisk": FullDisk(p[1]); break;
+                case "memcap": MemoryCap.Percent = I(1); MemoryCap.KeepMs = I(2); break;   // 그림 · 음성 · 영상 저장소 한도 백분율 · 안 버리는 시간 ms
                 case "heap": Heap(p.Length > 1 ? I(1) : 15); break;   // 무엇이 메모리를 쥐고 있나 [몇 줄]
                 case "sfxcap": GameWindow.SfxLimit = (long)(double.Parse(p[1]) * 1048576); GameWindow.SfxKeepMs = p.Length > 2 ? I(2) : GameWindow.SfxKeepMs; break;   // 효과음을 쥐는 한도 MB [안 버리는 ms]
                 case "bg": AudioSink.SetPaused(true); PlatformHost.Activate(false); break;    // 폰 홈 단추(OnPause) — fg 로 돌아온다(OnResume)

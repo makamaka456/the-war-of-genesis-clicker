@@ -190,6 +190,9 @@ internal sealed unsafe partial class GameWindow : IDisposable
 
     internal ObtMapImage? _map;
     internal Dictionary<int, UnitSprite> _sprites = [];
+#if ANDROID
+    private readonly MemoryCap<UnitSprite> _spriteCap = new(48L << 20, s => MemoryCap.Bytes(s._frames.Values));
+#endif
 
     /// <summary>인물마다 읽어 둔 그림이 어느 레코드 그림(+0xc) 값으로 읽은 것인가 — 바뀌면 다시 읽는다.</summary>
     internal readonly Dictionary<int, int> _spriteCodes = [];
@@ -299,6 +302,12 @@ internal sealed unsafe partial class GameWindow : IDisposable
                 _loadError = $"{(name.Length > 0 ? name : "인물")}({chrCode}) 그림을 못 읽었습니다";
             }
         }
+#if ANDROID
+        // 지난 전투들의 인물 그림을 끝까지 쥐던 것(파트1 열 챕터에 128 MB) — 지금 판에 없는 것 가운데 오래된 것부터 버린다. 다시 나오면 위에서 다시 읽는다.
+        foreach (int chr in _units.Select(u => u.ChrCode).Distinct()) _spriteCap.Touch(chr);
+        var onBoard = _units.Select(u => u.ChrCode).ToHashSet();
+        _spriteCap.Trim(sprites, onBoard.Contains);
+#endif
         _sprites = sprites;
         // 그림이 없는 인물은 판에서 뺀다 — 안 그러면 보이지도 않는 인물 때문에 승패가 안 난다.
         if (_units.Any(u => !sprites.ContainsKey(u.ChrCode)))

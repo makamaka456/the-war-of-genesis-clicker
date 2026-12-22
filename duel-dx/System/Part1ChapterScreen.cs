@@ -628,7 +628,13 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         {
             lock (Maps) if (Maps.TryGetValue(bgr, out var hit)) return hit;
             var read = shell.Field.ReadImage(bgr);
-            lock (Maps) Maps[bgr] = read;
+            lock (Maps)
+            {
+#if ANDROID
+                if (Maps.Count > 3) foreach (int far in Maps.Keys.Where(k => k != 0).ToList()) Maps.Remove(far);   // 지난 챕터의 지도 그림을 끝까지 쥐지 않게(바다 0 은 둔다)
+#endif
+                Maps[bgr] = read;
+            }
             return read;
         }
         var (sea, sw, sh) = Image(0);
@@ -678,7 +684,13 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         int id = chapter.Header.Length > 0 ? chapter.Header[0] : 0;
         Part1ChapterMap? map;
         lock (TileMaps)
-            if (!TileMaps.TryGetValue(id, out map)) TileMaps[id] = map = Part1ChapterMap.Load(id);
+            if (!TileMaps.TryGetValue(id, out map))
+            {
+#if ANDROID
+                if (TileMaps.Count > 1) TileMaps.Clear();   // 지도 하나에 5 MB 안팎 — 지난 챕터 것을 끝까지 쥐지 않게
+#endif
+                TileMaps[id] = map = Part1ChapterMap.Load(id);
+            }
         _tiled = map != null;
         if (map == null) return false;
         _hasMap = true;
