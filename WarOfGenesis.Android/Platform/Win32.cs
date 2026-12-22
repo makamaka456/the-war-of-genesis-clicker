@@ -388,6 +388,22 @@ internal static class PlatformHost
     }
 
     /// <summary>
+    /// 길게 누르기 = 오른쪽 단추를 누르고 있기. 원본은 누르고 있는 동안 설명(어빌리티 · 스테이터스 · 상점 아이템 · 링 · 적 정보)을 띄우고 떼면 지운다 —
+    /// 그래서 누름과 뗌을 나눠 보낸다(<see cref="TouchRightUp"/> 은 손을 뗄 때). 커서는 누른 뒤 곧바로 화면 밖으로 — 가장자리에 남아 맵을 밀지 않게.
+    /// </summary>
+    public static void TouchRightDown(int x, int y) => Batch(() =>
+    {
+        Mouse(Win32.WM_RBUTTONDOWN, x, y);
+        Mouse(Win32.WM_MOUSEMOVE, -1, -1);
+    });
+
+    public static void TouchRightUp() => Batch(() =>
+    {
+        Mouse(Win32.WM_RBUTTONUP, -1, -1);
+        Mouse(Win32.WM_MOUSEMOVE, -1, -1);
+    });
+
+    /// <summary>
     /// 두 손가락 휠 — 「손가락 자리로 옮기기 · 휠 · 화면 밖으로」를 한 묶음으로. 터치는 손을 떼면 마우스를 화면 밖(−1, −1)에 두는데,
     /// 원본은 휠 메시지의 좌표가 아니라 마지막 마우스 자리로 지도를 확대한다(Part1ChapterScreen.OnWheel) — 안 옮기면 왼쪽 위를 축으로 커진다.
     /// </summary>

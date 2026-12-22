@@ -15,7 +15,7 @@ using Bitmap = Android.Graphics.Bitmap;
 namespace WarOfGenesis.Droid;
 
 /// <summary>
-/// 터치 → 마우스(창 좌표). 누르고 떼기 = 왼쪽 클릭, 끌기 = 왼쪽 끌기, 길게 누르기 = 오른쪽 클릭,
+/// 터치 → 마우스(창 좌표). 누르고 떼기 = 왼쪽 클릭, 끌기 = 왼쪽 끌기, 길게 누르기 = 오른쪽 단추(누르고 있는 동안 설명이 뜨고 떼면 사라진다),
 /// 두 손가락 위아래 = 휠, 두 손가락 톡 = 오른쪽 클릭 (iOS 판 TouchInput 과 같은 짜임 — docs/iOS-포팅-참고.md).
 /// </summary>
 internal sealed class TouchMouse(GameView view, float density)
@@ -49,12 +49,7 @@ internal sealed class TouchMouse(GameView view, float density)
                 {
                     if (_dragging || _multi) return;
                     _rightDone = true;
-                    PlatformHost.Batch(() =>
-                    {
-                        PlatformHost.Mouse(Win32.WM_RBUTTONDOWN, cx, cy);
-                        PlatformHost.Mouse(Win32.WM_RBUTTONUP, cx, cy);
-                        Park();   // 오른쪽 누름도 커서를 옮긴다 — 손을 떼기 전까지 가장자리 띠에 남지 않게
-                    });
+                    PlatformHost.TouchRightDown(cx, cy);   // 떼는 것은 손을 뗄 때(ReleaseRight) — 그동안 설명이 떠 있다
                     view.PerformHapticFeedback(FeedbackConstants.LongPress);
                 });
                 view.PostDelayed(_longPress, LongPressMs);
@@ -62,6 +57,7 @@ internal sealed class TouchMouse(GameView view, float density)
             }
             case MotionEventActions.PointerDown:
                 CancelLongPress();
+                if (_rightDone) return true;   // 길게 누르는 중에 닿은 둘째 손가락은 무시한다
                 if (_dragging) { var (ux, uy) = ToClient(e.GetX(0), e.GetY(0)); PlatformHost.Mouse(Win32.WM_LBUTTONUP, ux, uy); _dragging = false; }
                 _multi = true;
                 _lastWheelY = (e.GetY(0) + e.GetY(1)) / 2;
@@ -97,8 +93,9 @@ internal sealed class TouchMouse(GameView view, float density)
             case MotionEventActions.Up:
             {
                 CancelLongPress();
+                if (_rightDone) { ReleaseRight(); PlatformHost.TouchHeld = false; return true; }
                 var (cx, cy) = ToClient(e.GetX(), e.GetY());
-                bool multi = _multi, wheeled = _wheeled, right = _rightDone, dragging = _dragging;
+                bool multi = _multi, wheeled = _wheeled, dragging = _dragging;
                 // 한 묶음으로 — 게임이 반만 받고 한 틀을 돌리면 그 틀에 가장자리 스크롤이 맵을 민다(PlatformHost.Batch)
                 PlatformHost.Batch(() =>
                 {
@@ -106,7 +103,6 @@ internal sealed class TouchMouse(GameView view, float density)
                     {
                         if (!wheeled) { PlatformHost.Mouse(Win32.WM_RBUTTONDOWN, cx, cy); PlatformHost.Mouse(Win32.WM_RBUTTONUP, cx, cy); }
                     }
-                    else if (right) { }
                     else if (dragging) PlatformHost.Mouse(Win32.WM_LBUTTONUP, cx, cy);
                     else
                     {
@@ -122,7 +118,8 @@ internal sealed class TouchMouse(GameView view, float density)
             }
             case MotionEventActions.Cancel:
                 CancelLongPress();
-                if (_dragging) { var (cx, cy) = ToClient(e.GetX(), e.GetY()); PlatformHost.Batch(() => { PlatformHost.Mouse(Win32.WM_LBUTTONUP, cx, cy); Park(); }); }
+                if (_rightDone) ReleaseRight();
+                else if (_dragging) { var (cx, cy) = ToClient(e.GetX(), e.GetY()); PlatformHost.Batch(() => { PlatformHost.Mouse(Win32.WM_LBUTTONUP, cx, cy); Park(); }); }
                 else Park();
                 _dragging = false;
                 PlatformHost.TouchHeld = false;
@@ -137,6 +134,12 @@ internal sealed class TouchMouse(GameView view, float density)
     /// 원본도 마우스가 판 밖(음수)이면 가장자리 스크롤 · 마우스 올림 표시를 하지 않는다.
     /// </summary>
     private static void Park() => PlatformHost.Mouse(Win32.WM_MOUSEMOVE, -1, -1);
+
+    private void ReleaseRight()
+    {
+        _rightDone = false;
+        PlatformHost.TouchRightUp();
+    }
 
     private void CancelLongPress()
     {
