@@ -2,7 +2,7 @@
 // 안드로이드 자리(Droid/)만 아래로 바꾼다: 글자 · 그림 = PIL 도우미(pilserver.py), 소리 = 재생 시간만큼 기다리는 가짜, 화면 = PNG.
 // 쓰기:  dotnet sim.dll <설정 파일(setup.txt)> <결과 폴더> <대본 파일>
 // 대본(한 줄에 하나): wait 초 · shot 이름 · click x y · rclick x y · drag x1 y1 x2 y2 · key 이름|16진 · char 글 · wheel 칸 x y
-//                   menu 명령번호 · pad 단추 초 · until 초 글(상태 줄에 그 글이 보일 때까지) · # 주석
+//                   hold x y · release · twheel 칸 x y · bg · fg · monkey 초 [씨앗] (마구 누르기) · menu 명령번호 · pad 단추 초 · until 초 글(상태 줄에 그 글이 보일 때까지) · # 주석
 #nullable enable
 using System.Diagnostics;
 using System.Drawing;
@@ -32,7 +32,7 @@ internal static class SimMain
         PlatformHost.ScreenH = h;
         TextEngine.Current = new PilText();
         TextEngine.Decoder = PilText.Decode;
-        AudioSink.Open = (rate, ch) => new PacedSink(rate, ch);
+        AudioSink.Open = (rate, ch) => { PacedSink.Opened++; return new PacedSink(rate, ch); };
         PlatformHost.Presenter = (px, pw, ph) =>
         {
             lock (Gate)
@@ -71,6 +71,202 @@ internal static class SimMain
         game.Join(5000);
         Log($"끝 — {clock.Elapsed.TotalSeconds:F0}초, 틀 {PlatformHost.Frames}");
         return crash == null ? 0 : 1;
+    }
+
+    /// <summary>
+    /// 기술 전수 — 지금 전투에서 work 자료 [from, to) 를 하나씩 세 가지로 써 본다: 0 가까운 적에게 · 1 맵 구석에서 LP 1 인 적에게 · 2 빈 칸에(대상 없음).
+    /// 차례 진행을 가로채 기술 루틴만 돌린다. 게임 시계로 90초가 넘게 안 끝나면 「안끝남」, 예외는 「예외」 로 적고 다음으로 간다.
+    /// </summary>
+    private static void Works(int from, int to, double limit, Thread game)
+    {
+        int[] ids = [];
+        using var ran1 = new ManualResetEventSlim();
+        void OnGame(Action a) { ran1.Reset(); PlatformHost.RunOnGame(() => { try { a(); } finally { ran1.Set(); } }); ran1.Wait(5000); }
+        OnGame(() => { var g = GameWindow._active!; g.Btl._events = []; g.Btl._eventFired = []; ids = [.. g._db!.Works.Keys.Where(k => k >= from && k < to).Order()]; });
+        var home = new List<(UnitState U, int C, int R)>();
+        int i = 0, variant = 0, ran = 0, bad = 0; double began = 0; bool done = false; object? mine = null;
+        var end = DateTime.UtcNow.AddSeconds(limit);
+        void Step()
+        {
+            var g = GameWindow._active!; var b = g.Btl;
+            if (g._loading || g._units.Length == 0) return;
+            if (home.Count == 0) home.AddRange(g._units.Where(u => u.Alive && u.OnField && u.Data != null).Select(u => (u, u.Col, u.Row)));
+            b._outcome = "";   // 다 쓰러뜨려도 전투를 떠나지 않는다
+            if (g.FieldOpen || g.Mos._mosesOpen || !g._battleLoaded) { done = true; Log($"전투를 떠났다 — work {(i < ids.Length ? ids[i] : 0)} 방식 {variant}"); return; }
+            if (mine != null && ReferenceEquals(b._routine, mine))
+            {
+                if (g._lastTime - began < 90) return;
+                Log($"안끝남 work {ids[i]} 방식 {variant} — 고르기 {b.Part1PickPending} 레벨업 {b.LevelUpOpen} 대사 {g.Tlk._talk != null} 사건 {b.EventsBusy} 바쁨 [{string.Join(",", g._units.Where(u => u.IsBusy).Select(u => $"{u.ChrCode}:{u.Action}/{u.Path.Count}"))}]"); bad++;
+            }
+            if (mine != null && ++variant > 2) { variant = 0; i++; }
+            mine = null;
+            if (i >= ids.Length) { done = true; return; }
+            foreach (var (u, c, r) in home) { u.Alive = true; u.OnField = true; u.Path.Clear(); u.ResetTo(c, r); u.Hp = u.MaxHp; (u.Soul, u.Tp) = (u.MaxSoul, u.MaxTp); }
+            (b._outcome, b._runningEvent) = ("", -1); b._levelUpQueue.Clear(); b._levelUpUnit = -1; g.Part1.LevelPicks.Clear();
+            int caster = Array.FindIndex(g._units, u => u.Alive && u.OnField && u.IsAlly && u.Data != null);
+            int foe = Array.FindIndex(g._units, u => u.Alive && u.OnField && !u.IsAlly && u.Data != null);
+            if (caster < 0 || foe < 0) { done = true; Log("쓸 사람이 없다"); return; }
+            var w = g._db!.Works[ids[i]]; var (a, f) = (g._units[caster], g._units[foe]);
+            if (variant == 1) { f.WarpTo(0, 0); a.WarpTo(1, 1); foreach (var u in g._units.Where(u => !u.IsAlly)) u.Hp = Math.Min(u.Hp, 1); }
+            else { int c = Math.Min(f.Col + 2, g.Cols - 1); a.WarpTo(c == f.Col ? f.Col - 1 : c, f.Row); }
+            (b._turn, g._selected) = (caster, caster);
+            var (tc, tr) = w.SelfCentred ? (a.Col, a.Row) : variant == 2 ? (Math.Min(a.Col + 1, g.Cols - 1), a.Row) : (f.Col, f.Row);
+            began = g._lastTime; ran++;
+            try { b._routine = b.UseWorkRoutine(caster, w, w.SelfCentred || variant == 2 ? -1 : foe, tc, tr, []); mine = b._routine; }
+            catch (Exception ex) { bad++; Log($"예외(시작) work {w.Id} 방식 {variant}: {ex}"); if (++variant > 2) { variant = 0; i++; } }
+        }
+        while (!done && game.IsAlive && DateTime.UtcNow < end)
+        {
+            OnGame(Step);
+            if (GameWindow._active?.Tlk._talk != null) { PlatformHost.Key(Win32.VK_RETURN, true); PlatformHost.Key(Win32.VK_RETURN, false); }   // 싸우며 하는 말은 넘긴다
+        }
+        Log($"기술 전수 — 자료 {ids.Length}개 중 {i}개, {ran}번 씀, 이상 {bad}{(done ? "" : " (시간이 다 됐다)")}{(game.IsAlive ? "" : $" — 게임이 죽었다: work {(i < ids.Length ? ids[i] : 0)} 방식 {variant}")}");
+    }
+
+    /// <summary>장면(필드) 전수 — part 의 필드 [from, to) 를 하나씩 열어 끝까지 간다(DUELDX_TESTSKIP=1 과 같이). 게임 시계 1800초가 넘으면 「안끝남」.</summary>
+    private static readonly double FieldLimit = double.TryParse(Environment.GetEnvironmentVariable("SIM_FIELDSEC"), out double fl) ? fl : 1800;
+    private static void Fields(int part, int from, int to, double limit, Thread game)
+    {
+        using var ran1 = new ManualResetEventSlim();
+        void OnGame(Action a) { ran1.Reset(); PlatformHost.RunOnGame(() => { try { a(); } finally { ran1.Set(); } }); ran1.Wait(5000); }
+        int id = from - 1, opened = 0, bad = 0; double began = 0; bool busy = false, done = false, ended = false;
+        var end = DateTime.UtcNow.AddSeconds(limit);
+        void Step()
+        {
+            var g = GameWindow._active!;
+            if (g._loading || g.SceneFading || g._afterFadeOut != null) { if (!busy || g._lastTime - began < 1800) return; }
+            if (part == 2 && g.Fld._fieldChoices is { Count: > 0 } picks) { g.Fld.ScriptVars[g.Fld._fieldChoiceVar] = (byte)Random.Shared.Next(1, picks.Count + 1); g.Fld._fieldChoices = null; }   // 고르기는 아무거나
+            if (busy)
+            {
+                if (part == 1 ? !ended && g.TitleScr._titleOpen && g.Part1TitleScr.Field._open : g.FieldOpen)   // 502(전투) · 506(챕터 끝)은 onEnd 를 안 부르고 떠난다
+                {
+                    if (g._lastTime - began < FieldLimit) return;
+                    Log($"안끝남 파트{part} 필드 {id} — 대사 {(part == 1 ? g.Part1TitleScr.Field.Script.Talk?.Text : g.Tlk._talk != null ? "있음" : null)} 고르기 {(part == 1 ? g.Part1TitleScr.Field.Script.Choice != null : g.Fld._fieldChoices != null)}"); bad++;
+                    if (part == 2) { var f = g.Fld; Log($"   사건 {f._fieldEvent}@{f._fieldPc} 기다림 {f._fieldWaitUntil - g._lastTime:F1} 채널 {f._fieldWaitChannel} 돌아갈 {f._fieldReturn.Count} 곁 [{string.Join(" ", f._sideEvents.Select(e => $"{e.Event}@{e.Pc}"))}] 슬롯 {f._fieldSlots.Count(x => x.Alive())} 다음전투 {g.SceneFading}");
+                        foreach (var e in f._field?.Events ?? []) if (e.Index != 0) Log($"     {(e.Index < f._fieldFired.Length ? f._fieldFired[e.Index] : -1)}/{e.MaxFire} 사건 {e.Index} 조건 {string.Join(" ", e.Conditions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))} 끝 {string.Join(" ", e.Actions.TakeLast(4).Select(c => $"{c.Code}({string.Join(",", c.Args)})"))}"); }
+                }
+                busy = false;
+            }
+            while (++id < to)
+            {
+                bool ok;
+                if (part == 1) { ok = Part1Field.Load(id) != null; if (ok) { ended = false; g.Sys._confirm = null; g.TitleScr._titleOpen = true; g.Part1TitleScr.Open(); g.Part1TitleScr.Chapter._open = g.Part1TitleScr.Town._open = g.Part1TitleScr.Timeline._open = false; g.Part1TitleScr.Field.Open(id, () => ended = true); } }
+                else { g.TitleScr._titleOpen = g.EpisodesScr._episodesOpen = g.Mos._mosesOpen = g.RecordsScr._recordsOpen = false; ok = g.Fld.OpenField(id); }   // 앞 장면이 연 화면이 남아 있으면 필드가 안 돈다
+                if (ok) { opened++; busy = true; began = g._lastTime; return; }
+            }
+            done = true;
+        }
+        while (!done && game.IsAlive && DateTime.UtcNow < end) { OnGame(Step); PlatformHost.Key(Win32.VK_RETURN, true); PlatformHost.Key(Win32.VK_RETURN, false); Thread.Sleep(5); }   // 대사는 Enter 로 넘기고 고르기는 첫 줄
+        Log($"필드 전수 — 파트{part} {from}~{id - 1}, {opened}개 엶, 이상 {bad}{(done ? "" : " (시간이 다 됐다)")}{(game.IsAlive ? "" : $" — 게임이 죽었다: 필드 {id}")}");
+    }
+
+    /// <summary>디스크가 차 있는 때의 세이브 — 옛 방식(File.WriteAllText)은 앞 세이브를 잃고 SafeFile 은 남기나. 거의 찬 작은 디스크 자리를 준다.</summary>
+    private static void FullDisk(string dir)
+    {
+        foreach (bool safe in new[] { false, true })
+        {
+            string path = Path.Combine(dir, safe ? "new.json" : "old.json"), first = new('a', 60_000), second = new('b', 600_000), what = "성공";
+            File.WriteAllText(path, first);
+            try { if (safe) SafeFile.WriteAllText(path, second); else File.WriteAllText(path, second); } catch (IOException ex) { what = ex.GetType().Name; }
+            Log($"찬 디스크 — {(safe ? "새 방식" : "옛 방식")}: 쓰기 {what}, 앞 세이브 {(!File.Exists(path) ? "통째로 사라짐" : File.ReadAllText(path) == first ? "그대로 남음" : $"망가짐({new FileInfo(path).Length} 바이트)")}");
+            foreach (var f in Directory.GetFiles(dir)) File.Delete(f);
+        }
+    }
+
+    /// <summary>
+    /// 메모리 뒤지기 — 정리(GC) 뒤에 남은 것을 뿌리(정적 필드 · GameWindow 와 그 화면들의 필드)마다 재서 큰 차례로 적는다. 뿌리 차례로 처음 닿은 쪽 몫으로 친다.
+    /// 반사로 훑어 느리다(수백 MB 면 몇 초). 오래 할수록 커지는 캐시를 찾는 데 쓴다.
+    /// </summary>
+    private static void Heap(int top)
+    {
+        using var done = new ManualResetEventSlim();
+        PlatformHost.RunOnGame(() =>
+        {
+            try
+            {
+                GC.Collect(2, GCCollectionMode.Aggressive, true, true); GC.WaitForPendingFinalizers(); GC.Collect();
+                Log($"메모리 — 관리 힙 {GC.GetTotalMemory(true) / 1048576} MB, 프로세스 {Process.GetCurrentProcess().WorkingSet64 / 1048576} MB, 게임 시계 {GameWindow._active?._lastTime:F0}초");
+                const System.Reflection.BindingFlags All = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
+                var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+                var fields = new Dictionary<Type, System.Reflection.FieldInfo[]>();
+                System.Reflection.FieldInfo[] Fields(Type t)
+                {
+                    if (fields.TryGetValue(t, out var have)) return have;
+                    var list = new List<System.Reflection.FieldInfo>();
+                    for (var at = t; at != null && at != typeof(object); at = at.BaseType)
+                        list.AddRange(at.GetFields(All).Where(f => !f.IsStatic && !f.FieldType.IsPrimitive && !f.FieldType.IsEnum && !f.FieldType.IsPointer && f.FieldType != typeof(string) && !f.FieldType.IsByRefLike));
+                    return fields[t] = [.. list];
+                }
+                static bool Plain(Type t) => t.IsPrimitive || t.IsEnum || t.IsPointer || t.IsValueType && !t.IsGenericType && t.Namespace?.StartsWith("System") == true;
+                long Size(object? root)
+                {
+                    if (root == null) return 0;
+                    long sum = 0; var todo = new Stack<object>(); todo.Push(root);
+                    while (todo.TryPop(out var o))
+                    {
+                        var t = o.GetType();
+                        if (!t.IsValueType && !seen.Add(o)) continue;
+                        if (o is string text) { sum += 2 * text.Length + 24; continue; }
+                        if (o is Type or System.Reflection.MemberInfo or Thread or System.Reflection.Assembly) continue;
+                        if (o is Array a)
+                        {
+                            var et = t.GetElementType()!;
+                            if (et.IsPrimitive) { sum += Buffer.ByteLength(a) + 24; continue; }
+                            sum += 24 + 8L * a.Length;
+                            if (!Plain(et)) foreach (var x in a) if (x != null) todo.Push(x);
+                            continue;
+                        }
+                        sum += 24;
+                        foreach (var f in Fields(t)) if (!Plain(f.FieldType) && f.GetValue(o) is { } v) todo.Push(v);
+                    }
+                    return sum;
+                }
+                var rows = new List<(long, string)>();
+                var g = GameWindow._active!;
+                foreach (var f in Fields(typeof(GameWindow)).OrderBy(f => f.FieldType.Namespace == "DuelDx" ? 1 : 0))
+                {
+                    if (f.GetValue(g) is not { } v) continue;
+                    seen.Add(g);
+                    if (f.FieldType.Namespace == "DuelDx" && !f.FieldType.IsValueType) foreach (var sub in Fields(v.GetType())) { if (sub.GetValue(v) is { } sv && !ReferenceEquals(sv, g)) rows.Add((Size(sv), $"{f.Name}.{sub.Name}")); }
+                    rows.Add((Size(v), f.Name));
+                }
+                foreach (var t in typeof(GameWindow).Assembly.GetTypes().Where(t => !t.ContainsGenericParameters))
+                    foreach (var f in t.GetFields(All).Where(f => f.IsStatic && !f.IsLiteral && !f.FieldType.IsPrimitive && !f.FieldType.IsPointer))
+                        try { if (f.GetValue(null) is { } v) rows.Add((Size(v), $"{t.Name}.{f.Name}(정적)")); } catch (Exception) { }
+                foreach (var (size, name) in rows.OrderByDescending(r => r.Item1).Take(top)) Log($"   {size / 1048576.0,8:F1} MB  {name}");
+                Log($"   {rows.Sum(r => r.Item1) / 1048576.0,8:F1} MB  모두");
+            }
+            catch (Exception ex) { Log("메모리 뒤지기 실패: " + ex); }
+            finally { done.Set(); }
+        });
+        done.Wait(60000);
+    }
+
+    /// <summary>마구 누르기 — 씨앗이 같으면 같은 차례. 폰에서 할 수 있는 것(탭 · 길게 · 끌기 · 두 손가락)과 단축 단추 · 패드가 보내는 키를 섞는다. 터지면 마지막 30개를 적는다.</summary>
+    private static void Monkey(double seconds, int seed, Thread game, Func<Exception?> crash)
+    {
+        var r = new Random(seed);
+        int[] keys = [0x1B, 0x0D, 0x0D, 0x20, 0x25, 0x26, 0x27, 0x28, 0x09, 'E', 'R', 'Q', 'C', 'Z', 'X', 'F', 'T', 'P', 'M', 'G', 'H', 'J', 'W', 'A', 'S', 'D', '1', '2', '3', 0x21, 0x22, 0x23, 0x24];
+        var last = new Queue<string>();
+        var clock = Stopwatch.StartNew();
+        int n = 0, x = 640, y = 480;
+        while (clock.Elapsed.TotalSeconds < seconds && game.IsAlive && crash() == null)
+        {
+            if (r.Next(3) != 0) (x, y) = (r.Next(PlatformHost.ClientW), r.Next(PlatformHost.ClientH));   // 셋에 하나는 같은 자리(고른 뒤 누르기)
+            int kind = r.Next(100), k = keys[r.Next(keys.Length)];
+            string what;
+            if (n % 25 == 24) { for (int i = 0; i < 2; i++) { PlatformHost.Key(0x1B, true); Thread.Sleep(20); PlatformHost.Key(0x1B, false); Thread.Sleep(60); } }   // 창에 갇히지 않게 가끔 나온다
+            if (kind < 55) { what = $"탭 {x},{y}"; PlatformHost.Batch(() => { PlatformHost.Mouse(Win32.WM_MOUSEMOVE, x, y); PlatformHost.Mouse(Win32.WM_LBUTTONDOWN, x, y); PlatformHost.Mouse(Win32.WM_LBUTTONUP, x, y); PlatformHost.Mouse(Win32.WM_MOUSEMOVE, -1, -1); }); }
+            else if (kind < 65) { what = $"길게 {x},{y}"; PlatformHost.TouchRightDown(x, y); Thread.Sleep(60); PlatformHost.TouchRightUp(); }
+            else if (kind < 72) { what = $"끌기 {x},{y}"; Click(Win32.WM_LBUTTONDOWN, Win32.WM_MOUSEMOVE, x, y); int tx = r.Next(PlatformHost.ClientW), ty = r.Next(PlatformHost.ClientH); PlatformHost.Mouse(Win32.WM_MOUSEMOVE, tx, ty); Thread.Sleep(30); PlatformHost.Mouse(Win32.WM_LBUTTONUP, tx, ty); PlatformHost.Mouse(Win32.WM_MOUSEMOVE, -1, -1); }
+            else if (kind < 76) { int d = r.Next(2) * 2 - 1; what = $"휠 {d} {x},{y}"; PlatformHost.TouchWheel(120 * d, x, y); }
+            else { what = $"키 {k:X2}"; PlatformHost.Key(k, true); Thread.Sleep(20); PlatformHost.Key(k, false); }
+            last.Enqueue($"{clock.Elapsed.TotalSeconds:F1}s {what}");
+            if (last.Count > 30) last.Dequeue();
+            n++;
+            Thread.Sleep(r.Next(20, 160));
+        }
+        Log($"마구 누르기 {n}번 · 씨앗 {seed} · {clock.Elapsed.TotalSeconds:F0}초{(crash() != null ? " · 터짐, 마지막: " + string.Join(" | ", last) : game.IsAlive ? "" : " · 게임이 스스로 끝남")}");
     }
 
     private static void Log(string line) => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {line}");
@@ -164,7 +360,19 @@ internal static class SimMain
                     break;
                 }
                 case "cam": PlatformHost.RunOnGame(() => { var g = GameWindow._active!; Log($"카메라 x={g.Btl._camPosX:F0} y={g.Btl._camPos:F0} 마우스뷰={g.Btl._mouseView} 모드창={g.TuningScr._tuningOpen}"); }); break;
-                case "audio": Log($"소리 장치로 나간 바이트: {PacedSink.BytesOut:N0}"); break;
+                case "audio": Log($"소리 장치로 나간 바이트: {PacedSink.BytesOut:N0} · 장치 연 수 {PacedSink.Opened} · 스레드 {Process.GetCurrentProcess().Threads.Count} · 게임 시계 {GameWindow._active?._lastTime:F1}초"); break;
+                case "monkey": Monkey(double.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture), p.Length > 2 ? I(2) : 1, game, crash); break;   // 마구 누르기 초 [씨앗]
+                case "works": Works(I(1), I(2), p.Length > 3 ? I(3) : 60, game); break;   // 기술 전수 from to [초]
+                case "p1script":   // 파트1 사건 글 — chapter|battle|field 번호
+                    IReadOnlyList<Part1BattleEvent>? evs = p[1] == "chapter" ? Part1Chapter.Load(I(2))?.Events : p[1] == "battle" ? Part1Battle.Load(I(2))?.Events : Part1Field.Load(I(2))?.Events;
+                    foreach (var e in evs ?? []) Log($"[{line}] 사건 {e.Index} ×{e.MaxFire} 조건 {string.Join(" ", e.Conditions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))} → {string.Join(" ", e.Actions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))}");
+                    break;
+                case "fields": Fields(I(1), I(2), I(3), p.Length > 4 ? I(4) : 60, game); break;   // 필드 전수 파트 from to [초]
+                case "fulldisk": FullDisk(p[1]); break;
+                case "heap": Heap(p.Length > 1 ? I(1) : 15); break;   // 무엇이 메모리를 쥐고 있나 [몇 줄]
+                case "sfxcap": GameWindow.SfxLimit = (long)(double.Parse(p[1]) * 1048576); GameWindow.SfxKeepMs = p.Length > 2 ? I(2) : GameWindow.SfxKeepMs; break;   // 효과음을 쥐는 한도 MB [안 버리는 ms]
+                case "bg": AudioSink.SetPaused(true); PlatformHost.Activate(false); break;    // 폰 홈 단추(OnPause) — fg 로 돌아온다(OnResume)
+                case "fg": AudioSink.SetPaused(false); PlatformHost.Activate(true); break;
                 case "files": foreach (var f in Directory.EnumerateFiles(Environment.GetEnvironmentVariable("DUELDX_SAVEDIR")!, p.Length > 1 ? p[1] : "*", SearchOption.TopDirectoryOnly)) Log("  " + Path.GetFileName(f) + " " + new FileInfo(f).Length); break;
                 default: Log("모르는 줄: " + line); break;
             }
@@ -225,10 +433,18 @@ internal static class SimMain
 internal sealed class PacedSink(int rate, int channels) : AudioSink
 {
     public static long BytesOut;
+    public static int Opened;
+    private static readonly double Speed = double.TryParse(Environment.GetEnvironmentVariable("SIM_AUDIO_SPEED"), out double s) && s > 0 ? s : 1;
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private double _due;
     public override void Write(byte[] data, int length)
     {
+        Resting();
         Interlocked.Add(ref BytesOut, length);
-        Thread.Sleep((int)(1000L * length / (rate * channels * 2)));
+        // 빨리 돌리는 시험(DUELDX_TESTRUN)은 소리도 같이 빨리 — 안 그러면 「곡이 끝날 때까지」 기다리는 장면이 멈춘 것처럼 보인다
+        _due = Math.Max(_due, _clock.Elapsed.TotalSeconds - 0.1) + (double)length / (rate * channels * 2) / Speed;
+        int ms = (int)((_due - _clock.Elapsed.TotalSeconds) * 1000);
+        if (ms > 0) Thread.Sleep(ms);
     }
     public override void Flush() { }
     public override void Dispose() { }

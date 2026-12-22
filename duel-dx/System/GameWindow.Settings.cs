@@ -108,7 +108,7 @@ internal sealed record UserSettings(bool AllyAi = true, bool ShowGrid = false, b
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(settings, Json));
+            SafeFile.WriteAllText(FilePath, JsonSerializer.Serialize(settings, Json));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }

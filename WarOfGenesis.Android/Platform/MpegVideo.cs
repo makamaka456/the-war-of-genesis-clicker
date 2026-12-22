@@ -91,6 +91,7 @@ internal sealed unsafe class MpegVideo : DirectShowVideo.IPlayer
             }
         }
         catch (Exception) { _stop = true; }
+        finally { _audioDone |= _sink == null; }   // 소리 장치를 못 열었어도 영상이 끝난 것으로(Finished) — 안 그러면 마지막 그림에서 멈춰 있다
     }
 
     private double _clockBase;

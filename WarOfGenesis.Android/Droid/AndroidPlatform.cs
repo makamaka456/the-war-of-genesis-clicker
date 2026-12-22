@@ -103,29 +103,37 @@ internal sealed class AndroidText : System.Drawing.ITextEngine
 internal sealed class AndroidAudio : AudioSink
 {
     private static readonly List<AndroidAudio> Open = [];
-    private static volatile bool _paused;
-    private static readonly ManualResetEventSlim Running = new(true);
+    private AudioTrack _track;
+    private readonly int _rate, _channels;
+    private volatile bool _disposed;
 
-    private readonly AudioTrack _track;
-
-    private AndroidAudio(AudioTrack track) { _track = track; }
+    private AndroidAudio(AudioTrack track, int rate, int channels) { (_track, _rate, _channels) = (track, rate, channels); }
 
     public static AndroidAudio? TryOpen(int rate, int channels)
+    {
+        var track = NewTrack(rate, channels);
+        if (track == null) return null;
+        var sink = new AndroidAudio(track, rate, channels);
+        lock (Open)
+        {
+            Open.Add(sink);
+            if (!Paused) try { track.Play(); } catch (Exception) { }
+        }
+        return sink;
+    }
+
+    private static AudioTrack? NewTrack(int rate, int channels)
     {
         try
         {
             var mask = channels == 1 ? ChannelOut.Mono : ChannelOut.Stereo;
             int min = AudioTrack.GetMinBufferSize(rate, mask, Encoding.Pcm16bit);
-            var track = new AudioTrack.Builder()
+            return new AudioTrack.Builder()
                 .SetAudioAttributes(new AudioAttributes.Builder().SetUsage(AudioUsageKind.Game)!.SetContentType(AudioContentType.Music)!.Build()!)!
                 .SetAudioFormat(new AudioFormat.Builder().SetEncoding(Encoding.Pcm16bit)!.SetSampleRate(rate)!.SetChannelMask(mask)!.Build()!)!
                 .SetBufferSizeInBytes(Math.Max(min * 2, rate * channels * 2 / 10))!
                 .SetTransferMode(AudioTrackMode.Stream)!
                 .Build()!;
-            if (!_paused) track.Play();
-            var sink = new AndroidAudio(track);
-            lock (Open) Open.Add(sink);
-            return sink;
         }
         catch (Exception) { return null; }
     }
@@ -133,31 +141,61 @@ internal sealed class AndroidAudio : AudioSink
     /// <summary>앱이 뒤로 갔다(true) · 돌아왔다(false).</summary>
     public static void Pause(bool paused)
     {
-        _paused = paused;
         lock (Open)
+        {
+            if (paused) SetPaused(true);
             foreach (var s in Open)
                 try { if (paused) s._track.Pause(); else s._track.Play(); } catch (Exception) { }
-        if (paused) Running.Reset(); else Running.Set();
+            if (!paused) SetPaused(false);
+        }
     }
 
     public override void Write(byte[] data, int length)
     {
-        Running.Wait();
         int at = 0;
-        while (at < length)
+        while (at < length && !_disposed)
         {
+            Resting();   // 앱이 뒤에 있으면 여기서 쉰다
             int n = _track.Write(data, at, length - at);
-            if (n <= 0) { if (_paused) Running.Wait(); else return; }
-            else at += n;
+            if (n > 0) at += n;
+            else if (n == 0) System.Threading.Thread.Sleep(5);   // 쓰는 도중에 멈췄다 — 돌아오면 마저 쓴다
+            else if (!Reopen())
+            {
+                // 다시 못 열었다 — 재생 시간만큼은 쉰다(안 쉬면 음악 · 대사가 순식간에 끝까지 흘러간다). 다음 덩이에서 또 열어 본다.
+                System.Threading.Thread.Sleep((int)(1000L * (length - at) / (_rate * _channels * 2)));
+                return;
+            }
         }
+    }
+
+    /// <summary>
+    /// 장치가 죽었다(쓰기가 음수 — 블루투스가 끊기거나 기기의 소리 서비스가 다시 떴을 때의 ERROR_DEAD_OBJECT 따위) — 새로 연다.
+    /// 예전에는 버린 채 「다 내보냈다」고 돌려주어, 앱을 다시 켤 때까지 소리가 안 났다.
+    /// </summary>
+    private bool Reopen()
+    {
+        var fresh = NewTrack(_rate, _channels);
+        if (fresh == null) return false;
+        lock (Open)
+        {
+            if (_disposed) { fresh.Release(); return false; }
+            try { _track.Release(); } catch (Exception) { }
+            _track = fresh;
+            if (!Paused) try { fresh.Play(); } catch (Exception) { return false; }
+        }
+        return true;
     }
 
     public override void Flush() { try { _track.Flush(); } catch (Exception) { } }
 
     public override void Dispose()
     {
-        lock (Open) Open.Remove(this);
-        try { _track.Stop(); _track.Release(); } catch (Exception) { }
+        lock (Open)
+        {
+            _disposed = true;
+            Open.Remove(this);
+            try { _track.Stop(); _track.Release(); } catch (Exception) { }
+        }
     }
 }
 

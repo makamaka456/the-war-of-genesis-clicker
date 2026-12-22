@@ -115,6 +115,16 @@ public abstract class AudioSink : IDisposable
     /// <summary>(샘플레이트, 채널 수) → 장치. 없으면 소리 없음.</summary>
     public static Func<int, int, AudioSink?>? Open;
 
+    /// <summary>앱이 뒤에 있나 — 그동안 장치는 쉬고(<see cref="Resting"/>), 믹서도 섞기를 멈춘다(AudioMixer.Pump, #if ANDROID).</summary>
+    public static bool Paused => !Running.IsSet;
+    private static readonly ManualResetEventSlim Running = new(true);
+
+    /// <summary>앱이 뒤로 갔다(true) · 돌아왔다(false).</summary>
+    public static void SetPaused(bool paused) { if (paused) Running.Reset(); else Running.Set(); }
+
+    /// <summary>앱이 뒤에 있는 동안 여기서 쉰다.</summary>
+    protected static void Resting() => Running.Wait();
+
     /// <summary>바이트를 내보낸다 — 장치가 받을 수 있을 때까지 막힌다(앱이 뒤로 가 멈춘 동안도).</summary>
     public abstract void Write(byte[] data, int length);
     public abstract void Flush();

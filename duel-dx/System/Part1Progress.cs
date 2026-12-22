@@ -614,12 +614,15 @@ internal sealed class Part1Progress
     private const int StockVersionNow = 1;
 
     /// <summary>진행과 진행 깃발(파트2 와 같은 칸)을 적는다. 못 적으면 조용히 넘어간다.</summary>
-    internal void Save(byte[] flags)
+    internal void Save(byte[] flags) => SaveJson(ToJson(flags));
+
+    /// <summary>미리 뜬 진행(<see cref="ToJson"/>)을 그대로 적는다.</summary>
+    internal void SaveJson(string json)
     {
         try
         {
             Directory.CreateDirectory(UserDataFolder.Path);
-            File.WriteAllText(SavePath, ToJson(flags));
+            SafeFile.WriteAllText(SavePath, json);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }

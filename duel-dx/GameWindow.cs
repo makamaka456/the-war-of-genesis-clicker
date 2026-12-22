@@ -735,6 +735,16 @@ internal sealed unsafe partial class GameWindow : IDisposable
             Pad.Poll();   // 게임 패드 — 누른 단추를 키 누름으로 넘긴다
             if (Win32.GetCursorPos(out var cursorAfter)) _padCursor = cursorAfter;
             if (!_running) break;
+#if ANDROID
+            // 앱이 뒤에 있으면 게임도 멈춰 둔다(시계째) — 전화를 받는 동안 대사 · 영상 · 적 차례가 안 보는 사이에 지나가지 않게.
+            if (PlatformHost.InBackground)
+            {
+                clock.Stop();
+                PlatformHost.WaitForeground(250);
+                continue;
+            }
+            clock.Start();
+#endif
 
             // 게임 시계 — 실제로 흐른 시간 × 게임 속도. 모션·걷기·이펙트·소리 예약이 모두 이 시계를 보므로 함께 빨라진다.
             double real = clock.Elapsed.TotalSeconds, dt = Math.Min(real - _realTime, 0.1) * _gameSpeed / 100.0;

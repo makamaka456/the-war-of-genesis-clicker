@@ -77,7 +77,7 @@ internal sealed class KeyBindings
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(_keys.ToDictionary(p => p.Key.ToString(), p => p.Value)));
+            SafeFile.WriteAllText(FilePath, JsonSerializer.Serialize(_keys.ToDictionary(p => p.Key.ToString(), p => p.Value)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }

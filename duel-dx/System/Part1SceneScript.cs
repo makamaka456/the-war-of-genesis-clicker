@@ -532,6 +532,7 @@ internal sealed class Part1SceneScript(GameWindow host)
                 if (firedNow == firedBefore || ++rescans > 64) return;
                 firedBefore = firedNow;
                 if (!Call(0)) return;
+                if (_pending.Count == 0) return;   // 사건 0 이 빈 장면(필드 0023) — 전에는 빈 목록의 첫 행동을 읽다 게임이 꺼졌다
             }
             var c = _pending[0];
             _pending.RemoveAt(0);
@@ -554,7 +555,7 @@ internal sealed class Part1SceneScript(GameWindow host)
             if (!IsField && c.Code == 705 && Ending != null) { _pending.Clear(); _sceneChanged = true; Ending(a.Length > 0 ? a[0] : 0); return; }
             switch (c.Code)
             {
-                case 0: Call(a[0]); break;
+                case 0: if (a[0] != 0) Call(a[0]); break;   // 사건 0 이 저를 부르는 장면(필드 0076 · 0077)에서 끝없이 돌아 게임이 멈췄다 — 할 일이 비면 어차피 다시 훑는다
                 case 1: _waitBusy = IsTimed || Choice != null; break;   // 챕터 고르기(1100)도 고를 때까지 기다린다
                 case 2: if (IsTimed && a[0] > 0) _waitUntil = host._lastTime + a[0] / GameWindow.TicksPerSecond; break;
                 // 대사 [얼굴(Obss 번호), 줄] — 200·201·202 는 왼 · 오른 · 가운데 상자, 206·207·208 은 같은 자리에 성우 [얼굴, 줄, Snd 번호].

@@ -25,6 +25,36 @@ internal sealed unsafe partial class GameWindow
 
     /// <summary>지금 받고 있는 효과음(번호) — 같은 것을 두 번 걸지 않게.</summary>
     internal readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> _sfxFetching = new();
+#if ANDROID
+    // 들은 효과음을 끝까지 쥐고 있어 오래 할수록 메모리가 는다(파트1 스무 챕터에 1,084개 · 354 MB) — 폰에서는 안드로이드가 게임을 꺼 버린다.
+    // SfxLimit 을 넘으면 오래 안 쓴 것부터 버린다. 방금(2분 안) 쓴 것은 넘어도 둔다. 버린 소리를 다시 틀면 이 기기의 파일에서 다시 읽는다.
+    internal static long SfxLimit = 64L << 20, SfxKeepMs = 120_000;
+    private readonly Dictionary<int, long> _sfxUsed = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> _sfxDropped = new();
+    private long _sfxBytes;
+
+    /// <summary>방금 썼다고 적는다 — <c>_sfx</c> 를 잠근 채 부른다.</summary>
+    internal void TouchSfx(int sound) => _sfxUsed[sound] = Environment.TickCount64;
+
+    /// <summary>새로 넣은 뒤 — 크기를 더하고, 넘쳤으면 오래된 것부터 버린다. <c>_sfx</c> 를 잠근 채 부른다.</summary>
+    private void TrimSfx(int added)
+    {
+        TouchSfx(added);
+        _sfxDropped.TryRemove(added, out _);
+        if ((_sfxBytes += 2L * _sfx[added].Samples.Length) <= SfxLimit) return;
+        _sfxBytes = _sfx.Values.Sum(p => 2L * p.Samples.Length);   // 같은 번호를 다시 넣었거나 표 밖에서 넣은 것까지 바로 센다
+        long old = Environment.TickCount64 - SfxKeepMs;
+        foreach (var (id, _) in _sfx.Keys.Select(k => (k, _sfxUsed.GetValueOrDefault(k))).Where(u => u.Item2 < old).OrderBy(u => u.Item2).ToList())
+        {
+            if (_sfxBytes <= SfxLimit * 3 / 4) break;
+            _sfxBytes -= 2L * _sfx[id].Samples.Length;
+            _sfx.Remove(id);
+            _sfxUsed.Remove(id);
+            _sfxDropped[id] = true;
+            _sfxFetching.TryRemove(id, out _);   // 「찾아 본 번호」 표시가 남으면 다시는 안 읽는다
+        }
+    }
+#endif
     internal readonly Dictionary<int, ObsMotionTable?> _effectTables = [];
     internal readonly SoundQueue _pendingSounds = [];
     internal readonly Dictionary<int, (int[] Hurt, int[] Call)> _voices = [];
@@ -156,7 +186,11 @@ internal sealed unsafe partial class GameWindow
     {
         foreach (int sound in sounds.Distinct().ToList())
         {
+#if ANDROID
+            lock (_sfx) if (_sfx.ContainsKey(sound)) { TouchSfx(sound); continue; }
+#else
             lock (_sfx) if (_sfx.ContainsKey(sound)) continue;
+#endif
             if (!_sfxFetching.TryAdd(sound, true)) continue;
             System.Threading.Tasks.Task.Run(() =>
             {
@@ -165,7 +199,11 @@ internal sealed unsafe partial class GameWindow
                     if (AssetPack.Fetch("sounds", $"{sound:D4}.wav", 60) is { } got)
                     {
                         var parsed = WaveSound.Parse(File.ReadAllBytes(got));
+#if ANDROID
+                        lock (_sfx) { _sfx[sound] = parsed; TrimSfx(sound); }
+#else
                         lock (_sfx) _sfx[sound] = parsed;
+#endif
                     }
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException) { }
@@ -202,7 +240,13 @@ internal sealed unsafe partial class GameWindow
         if (Environment.GetEnvironmentVariable("DUELDX_ASSETLOG") is { Length: > 0 } assetLog)
             try { File.AppendAllText(assetLog, $"sounds/{sound:D4}.wav" + Environment.NewLine); } catch (IOException) { }
         // 파트1 효과음은 이 PC 의 원본 폴더에서 바로 푼다(내려받기가 아니다) — 그 자리에서 기다려 이번에도 난다.
-        if (!loaded && sound >= Part1Game.ObsBase && PrefetchSound(sound) is { } task && task.Wait(300))
+#if ANDROID
+        bool wait = sound >= Part1Game.ObsBase || _sfxDropped.ContainsKey(sound);   // 버렸던 소리도 기다려 이번에 난다(TrimSfx)
+        lock (_sfx) if (loaded) TouchSfx(sound);
+#else
+        bool wait = sound >= Part1Game.ObsBase;
+#endif
+        if (!loaded && wait && PrefetchSound(sound) is { } task && task.Wait(300))
             lock (_sfx) loaded = _sfx.TryGetValue(sound, out pcm);
         else if (!loaded) PrefetchSound(sound);
         var (left, right) = SndPan(screenX);
@@ -230,8 +274,17 @@ internal sealed unsafe partial class GameWindow
     /// </summary>
     internal System.Threading.Tasks.Task? PrefetchSound(int sound)
     {
+#if ANDROID
+        lock (_sfx) if (_sfx.ContainsKey(sound)) { TouchSfx(sound); return System.Threading.Tasks.Task.CompletedTask; }
+#else
         lock (_sfx) if (_sfx.ContainsKey(sound)) return System.Threading.Tasks.Task.CompletedTask;
+#endif
+#if ANDROID
+        // 일이 표에 적히기도 전에 끝나면 끝난 일이 표에 남는다 — 버렸던 소리(TrimSfx)를 다시 읽을 때 그것에 막히지 않게 도는 것만 본다.
+        if (_sfxTasks.TryGetValue(sound, out var running) && !running.IsCompleted) return running;
+#else
         if (_sfxTasks.TryGetValue(sound, out var running)) return running;
+#endif
         if (!_sfxFetching.TryAdd(sound, true)) return null;
         var task = System.Threading.Tasks.Task.Run(() =>
         {
@@ -240,7 +293,11 @@ internal sealed unsafe partial class GameWindow
                 if (AssetPack.Fetch("sounds", $"{sound:D4}.wav", 60) is { } got)
                 {
                     var parsed = WaveSound.Parse(File.ReadAllBytes(got));
+#if ANDROID
+                    lock (_sfx) { _sfx[sound] = parsed; TrimSfx(sound); }
+#else
                     lock (_sfx) _sfx[sound] = parsed;
+#endif
                 }
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException) { }

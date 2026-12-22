@@ -164,7 +164,7 @@ internal sealed class BattleStats(GameWindow host)
         try
         {
             Directory.CreateDirectory(UserDataFolder.Path);
-            File.WriteAllText(TotalPath, JsonSerializer.Serialize(new Lifetime(_totalBattles, _totalWins, total.ToDictionary(p => p.Key.ToString(), p => p.Value)), Json));
+            SafeFile.WriteAllText(TotalPath, JsonSerializer.Serialize(new Lifetime(_totalBattles, _totalWins, total.ToDictionary(p => p.Key.ToString(), p => p.Value)), Json));
             if (CanUpload) Enqueue();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* 못 적어도 게임은 그대로 간다 */ }

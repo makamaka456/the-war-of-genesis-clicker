@@ -1247,7 +1247,7 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
                 Difficulty: host.Btl._difficulty);
 
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(state, SaveJson));
+            SafeFile.WriteAllText(path, JsonSerializer.Serialize(state, SaveJson));
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1277,7 +1277,7 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
             var state = new SaveState(SaveVersion, DateTime.Now.ToString("yyyy-MM-dd HH:mm"), 0, 0, [], [], SceneKind: kind, PlayMs: PlayMs,
                                       Part1: host.Part1.ToJson(host.FlagSt._flags), SceneTitle: kind == 7 ? "연대표" : host.Part1TitleScr.Chapter.RegionName);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(state, SaveJson));
+            SafeFile.WriteAllText(path, JsonSerializer.Serialize(state, SaveJson));
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

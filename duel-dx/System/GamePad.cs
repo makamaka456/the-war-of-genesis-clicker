@@ -150,7 +150,7 @@ internal sealed partial class GamePad(GameWindow host)
         try
         {
             Directory.CreateDirectory(UserDataFolder.Path);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(_map.ToDictionary(p => p.Key.ToString(), p => ButtonName(p.Value)), new JsonSerializerOptions { WriteIndented = true }));
+            SafeFile.WriteAllText(FilePath, JsonSerializer.Serialize(_map.ToDictionary(p => p.Key.ToString(), p => ButtonName(p.Value)), new JsonSerializerOptions { WriteIndented = true }));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* 못 적어도 이번에는 바뀐 대로 돈다 */ }
     }

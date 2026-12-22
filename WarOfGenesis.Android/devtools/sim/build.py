@@ -34,7 +34,7 @@ shutil.rmtree(out, ignore_errors=True)
 os.makedirs(out)
 refs = glob.glob(T + '/pkgs/microsoft.netcore.app.ref/ref/net10.0/*.dll')
 args = [T + '/dn/dotnet', T + '/pkgs/microsoft.net.compilers.toolset/tasks/netcore/bincore/csc.dll', '/nologo', '/noconfig', '/nostdlib+', '/t:exe',
-        '/unsafe+', '/nullable:enable', '/langversion:latest', '/optimize+', '/out:' + os.path.join(out, 'sim.dll'), '/define:ANDROID;SIM',
+        '/unsafe+', '/nullable:enable', '/langversion:latest', '/optimize+', '/debug:embedded', '/out:' + os.path.join(out, 'sim.dll'), '/define:ANDROID;SIM',
         '/nowarn:CS8618,CS8600,CS8602,CS8603,CS8604,CS8625,CS8765,CS8767,CS8764,CS8610,CS8619,CS8601,CS8620,CS1998,CS0162,CS0169,CS0414,CS0649,CS0219,CS0168'] \
        + ['/r:' + r for r in refs] + [gu] + files
 r = subprocess.run(args, capture_output=True, text=True)

@@ -367,6 +367,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         if (limit > 0) { _notice = $"{limit - turn}일 남았습니다."; _noticeUntil = host._lastTime + 1.4; }
         Events.Arrive(-1);
         SaveProgress();
+        MarkTurnStart();
     }
 
     /// <summary>
@@ -380,16 +381,33 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         if (_gameOver) return;
         if (_chapter != null)
         {
+            // 게임 오버(500)로 가는 대사가 도는 중 — 이대로 적으면 이어 하기가 열자마자 또 게임 오버라 그 진행이 통째로 죽는다(챕터 10 사건 16 ·
+            // 챕터 28 사건 8 · 25 · 28 · 39 · 40). 이 턴이 시작할 때의 진행을 적어 둔다.
+            if (Events.SavePending.Any(c => c.Code == 500))
+            {
+                if (_turnStart is { } safe && safe.Chapter == _chapter.Id) host.Part1.SaveJson(safe.Json);
+                return;
+            }
             host.Part1.PartyPlace = _party;
             host.Part1.PendingActions = [.. Events.SavePending];
         }
         host.Part1.Save(host.FlagSt._flags);
     }
 
+    /// <summary>이 지도 턴이 시작할 때(처음 연 때)의 진행 — 게임 오버 사건이 터지면 이어 하기가 여기로 돌아온다(<see cref="SaveProgress"/>).</summary>
+    private (int Chapter, string Json)? _turnStart;
+
+    /// <summary>지금 진행을 「턴 시작」으로 적어 둔다 — 게임 오버로 가는 중이면 앞의 것을 그대로 둔다.</summary>
+    private void MarkTurnStart()
+    {
+        if (_chapter != null && !_gameOver && !Events.SavePending.Any(c => c.Code == 500)) _turnStart = (_chapter.Id, host.Part1.ToJson(host.FlagSt._flags));
+    }
+
     /// <summary>새 게임 · 진 전투 뒤 — 앞 판의 이어 돌기 · 일행 장소를 버린다(남아 있으면 새 게임 첫 챕터가 앞 판의 남은 행동을 돌렸다).</summary>
     internal void Forget()
     {
         _resume = false;
+        _turnStart = null;
         host.Part1.Fight = null;
         _chapter = null;
         _teams = null;
@@ -588,6 +606,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
         Events.Start(chapter.Events, chapter.Lines, host.Part1.ChapterFired(chapterId), resume, host.Part1.VarsOf(chapterId));
         // 열 때마다 적어 둔다 — 사건이 전투·필드로 보냈으면 남은 행동까지(CONTINUE 가 그 자리에서 잇는다).
         SaveProgress();
+        if (_turnStart?.Chapter != chapterId) MarkTurnStart();
         return true;
     }
 
@@ -1317,7 +1336,7 @@ internal sealed class Part1ChapterScreen(GameWindow host, Part1TitleScreen shell
     /// <summary>
     /// 이동 고르기를 눌렀다 — 팀을 옮기고(움직임 표 = 1) 닿은 사건(조건 200)을 돌린다. 사건이 없고 그 장소에 적 말이 있으며 전투 장소면 곧바로 전투(0x100afef0, id 0xc9).
     /// </summary>
-    private void MoveTo(int place)
+    internal void MoveTo(int place)
     {
         if (_chapter is not { } chapter || place < 0 || place >= chapter.Places.Count) return;
         if (SelectedTeam is { } team) team.Moved = true;

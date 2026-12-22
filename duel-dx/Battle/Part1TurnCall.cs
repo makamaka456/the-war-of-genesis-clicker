@@ -83,6 +83,9 @@ internal static class Part1TurnCall
         int to = clip.To > 0 ? Math.Clamp((int)(clip.To * full.SampleRate), from, frames) : frames;
         var cut = new PcmSound(full.Samples[(from * full.Channels)..(to * full.Channels)], full.SampleRate, full.Channels);
         lock (host._sfx) host._sfx[id] = cut;
+#if ANDROID
+        lock (host._sfx) host.TouchSfx(id);   // 틀기 전에 오래된 소리로 여겨 버리지 않게
+#endif
         return id;
     }
 }

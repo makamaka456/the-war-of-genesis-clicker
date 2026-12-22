@@ -435,7 +435,19 @@ internal static class PlatformHost
     public static void Command(int id) => Post(Win32.WM_COMMAND, id & 0xFFFF, 0);
 
     /// <summary>앱이 뒤로 갔다 · 앞으로 왔다 — 게임은 WM_ACTIVATEAPP 로 소리 · 패드를 멈춘다(원본 처리).</summary>
-    public static void Activate(bool active) => Post(Win32.WM_ACTIVATEAPP, active ? 1 : 0, 0);
+    public static void Activate(bool active)
+    {
+        if (active) Front.Set(); else Front.Reset();
+        Post(Win32.WM_ACTIVATEAPP, active ? 1 : 0, 0);
+    }
+
+    private static readonly ManualResetEventSlim Front = new(true);
+
+    /// <summary>앱이 뒤에 있나 — 게임 고리(GameWindow.Run, #if ANDROID)가 그동안 멈춰 있는다.</summary>
+    public static bool InBackground => !Front.IsSet;
+
+    /// <summary>앞으로 올 때까지 — 길어야 그만큼(그 사이 온 메시지 · 메모리 정리를 처리하게) 기다린다.</summary>
+    public static void WaitForeground(int milliseconds) => Front.Wait(milliseconds);
 
     // ── 화면 내기 ──
     /// <summary>뒷버퍼를 받는 곳 — 안드로이드: 화면 뷰, 시험기: PNG. (점, 너비, 높이) — 부른 동안만 유효하니 복사해 간다.</summary>

@@ -282,6 +282,10 @@ public sealed partial class AudioMixer : IDisposable
 
             while (!_stop)
             {
+#if ANDROID
+                // 앱이 뒤에 있는 동안은 섞기도 쉰다 — 장치가 쉬는 것을 고장으로 보고 1.5초마다 새 장치를 열어 쌓였고, 음악 · 대사도 안 들린 채 흘러갔다.
+                if (AudioSink.Paused) { lastProgress = clock.ElapsedMilliseconds; Thread.Sleep(50); continue; }
+#endif
                 long now = clock.ElapsedMilliseconds;
                 if (!Silent && device == IntPtr.Zero && now >= nextOpen)
                 {
