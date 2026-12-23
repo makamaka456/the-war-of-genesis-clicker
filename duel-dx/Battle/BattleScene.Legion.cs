@@ -705,6 +705,21 @@ internal sealed unsafe partial class BattleScene
     /// <summary>들 때를 기다리는 부하 타격 — (때, 부하, work, 대상 색인, 쓰러짐 목록).</summary>
     internal readonly List<(double At, UnitState Follower, WorkData Work, List<int> Targets, List<UnitState> Dying)> _followerHits = [];
 
+    /// <summary>
+    /// 행동을 도중에 버릴 때(전투가 바뀜 · RESTART · 불러오기) 예약해 둔 타격도 함께 버린다. 남겨 두면 다음 전투의 첫 행동이 앞 전투의 번호로 때려,
+    /// 그 번호가 없으면 게임이 꺼지고(Btl 0121 → 0122) 있으면 엉뚱한 인물이 맞는다.
+    /// </summary>
+    internal void DropPendingStrikes()
+    {
+        _followerHits.Clear();
+        _followerStrikes.Clear();
+        _part1Counters.Clear();
+        _part1HurtStrikes.Clear();
+        _part1HurtStrikeRunning = false;
+        _part1ProcRunning = false;
+        _skillLeader = -1;
+    }
+
     /// <summary>때가 된 부하 타격을 든다. <paramref name="flush"/> 면 남은 것을 모두 바로 든다(행동 루틴이 끝날 때).</summary>
     internal void PumpFollowerHits(bool flush = false)
     {

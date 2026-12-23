@@ -779,6 +779,7 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
         host.Btl._objectsDue = false;
         host.Btl._outcomeAfterLevelUp = false;
         host.Btl._routine = null;
+        host.Btl.DropPendingStrikes();
         host.Btl._levelUpQueue.Clear();
         host.Btl._formationAt.Clear(); host.Btl._followerTarget.Clear(); host.Btl._nextFollowerRetry.Clear();   // 앞 판의 진형 기록(fg-31)
         host.Btl._levelUpUnit = -1;
@@ -1410,6 +1411,7 @@ internal sealed unsafe partial class SystemMenu(GameWindow host)
         // 인물 수가 달라도(부대가 생기는 등 판이 바뀌었을 수 있다) 같은 Chr 끼리 짝지어 되살린다.
 
         host.Btl._routine = null;
+        host.Btl.DropPendingStrikes();
         host.Btl._outcomeAfterLevelUp = false;
         host.Btl.CancelTargeting();
         host.Btl._ringUnit = -1;

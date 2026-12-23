@@ -169,7 +169,7 @@ internal static class SimMain
         using var ran1 = new ManualResetEventSlim();
         void OnGame(Action a) { ran1.Reset(); PlatformHost.RunOnGame(() => { try { a(); } catch (Exception ex) { Log("로봇 예외: " + ex); } finally { ran1.Set(); } }); ran1.Wait(5000); }
         var end = DateTime.UtcNow.AddSeconds(limit);
-        bool started = false, done = false; string at = ""; double since = 0; int killed = 0, stuck = 0, battles = 0, fields = 0, chapters = 0, idle = 0, lastPlace = -1, overs = 0; double nextAt = 0;
+        bool started = false, done = false; string at = ""; double since = 0; int killed = 0, stuck = 0, battles = 0, fields = 0, chapters = 0, idle = 0, lastPlace = -1, overs = 0, lastBattle = 0; var lost = new HashSet<int>(); double nextAt = 0;
         void Step()
         {
             var g = GameWindow._active!;
@@ -210,6 +210,8 @@ internal static class SimMain
             {
                 // 고르기를 잘못해 게임 오버가 됐거나 전투에서 졌다 — 그 장소를 다시 간다(고르기는 아무거나라 다음에는 다를 수 있다).
                 if (stay < 3) return;
+                if (g.Mos._mosesChp?.Id == 58 && lastBattle == 0) { Log("엔딩을 다 보고 타이틀로 나왔다"); done = true; return; }   // 마지막 챕터 — 끝 영상 0057 뒤
+                if (lastBattle > 0) { Log($"전투 {lastBattle} 에서 졌다 — 다음에는 적을 안 쓰러뜨리고 이긴 것으로 넘긴다"); lost.Add(lastBattle); lastBattle = 0; }
                 Log($"타이틀로 나왔다(게임 오버) — 챕터 {g.Mos._mosesChp?.Id} 장소 {lastPlace} 를 다시 한다"); overs++;
                 g.TitleScr._titleOpen = false;
                 if (g.Mos._mosesChp is { } again) { g.Mos._placesUsed.Remove((again.Id, lastPlace)); g.Mos.OpenMoses(); } else g.EpisodesScr.OpenEpisodes();
@@ -217,11 +219,13 @@ internal static class SimMain
             }
             if (field)
             {
+                lastBattle = 0;
                 if (stay > FieldLimit) { Log($"안끝남 장면 {g.Fld._field?.Id} 사건 {g.Fld._fieldEvent}@{g.Fld._fieldPc}"); stuck++; g.Fld.LeaveField(); }
                 return;
             }
             if (moses)
             {
+                lastBattle = 0;
                 if (g.Sys.ChapterEventRunning) { idle = 0; if (stay > FieldLimit) { Log($"안끝남 {now} 사건 {g.Fld._fieldEvent}@{g.Fld._fieldPc}"); stuck++; Leave(g); } return; }
                 if (g.Mos._mosesFade > 0 || g.Mos._mosesSystemSwitch != null) return;
                 var places = Places(g);
@@ -236,16 +240,17 @@ internal static class SimMain
             }
             // 전투
             var b = g.Btl;
+            lastBattle = g._scene.Id;
             if (b._deployOpen) { b.FinishDeploy(); return; }
             if (b._outcome.Length > 0 || b._runningEvent >= 0 || g.Tlk._talk != null) { if (stay > 1200) { Log($"안끝남 {now} 결과 '{b._outcome}' 사건 {b._runningEvent}"); stuck++; b._outcome = "승리"; b.LeaveFinishedBattleNow(); since = g._lastTime; } return; }
-            if (stay > killed * 60 + 3 && killed < 12) { killed++; foreach (var u in g._units.Where(u => u.Side != 4 && !u.IsAlly && u.Alive && u.OnField).ToList()) b.KillUnit(u);
+            if (!lost.Contains(lastBattle) && stay > killed * 60 + 3 && killed < 12) { killed++; foreach (var u in g._units.Where(u => u.Side != 4 && !u.IsAlly && u.Alive && u.OnField).ToList()) b.KillUnit(u);
                 // 칸에 닿아야 이기는 전투(조건 402) — 내 편을 한 사람씩 그 칸에 세워 본다.
                 if (killed > 1 && b._events.SelectMany(e => e.Conditions).Where(c => c.Code == 402).ToList() is { Count: > 0 } goals && g._units.Where(u => u.Side == 4 && u.Alive && u.OnField).ToList() is { Count: > 0 } mine)
                 {
                     var c = goals[killed / 2 % goals.Count]; mine[killed % mine.Count].WarpTo(Math.Min(c.Args[2], c.Args[4]), Math.Min(c.Args[3], c.Args[5]));
                 }
                 b.CheckOutcome(); }
-            else if (stay > 750) { Log($"안끝남 {now} — 적을 다 쓰러뜨려도 안 끝난다(차례 {b._turnNo}) → 이긴 것으로 나간다"); stuck++;
+            else if (stay > (lost.Contains(lastBattle) ? 3 : 750)) { Log($"안끝남 {now} — 적을 다 쓰러뜨려도 안 끝난다(차례 {b._turnNo}) → 이긴 것으로 나간다"); stuck++;
                 foreach (var e in b._events.Where(e => e.Actions.Any(x => x.Code is 6 or 10 or 11 or 102))) Log($"     사건 {e.Index} 조건 {string.Join(" ", e.Conditions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))} → {string.Join(" ", e.Actions.Where(x => x.Code is 6 or 10 or 11 or 102 or 103).Select(c => $"{c.Code}({string.Join(",", c.Args)})"))}");
                 foreach (var x in b._events.Where(e => e.Actions.Any(x => x.Code is 6 or 10 || x.Code == 11 && x.Args[0] != 3)).SelectMany(e => e.Actions).Where(x => x.Code == 102)) g.FlagSt._flags[x.Args[0]] = (byte)x.Args[1];   // 이긴 사건이 세웠을 깃발
                 b.ScriptedDestinationOnWipe(); b._outcome = "승리"; b.LeaveFinishedBattleNow(); since = g._lastTime; }
@@ -463,6 +468,24 @@ internal static class SimMain
                 case "p1script":   // 파트1 사건 글 — chapter|battle|field 번호
                     IReadOnlyList<Part1BattleEvent>? evs = p[1] == "chapter" ? Part1Chapter.Load(I(2))?.Events : p[1] == "battle" ? Part1Battle.Load(I(2))?.Events : Part1Field.Load(I(2))?.Events;
                     foreach (var e in evs ?? []) Log($"[{line}] 사건 {e.Index} ×{e.MaxFire} 조건 {string.Join(" ", e.Conditions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))} → {string.Join(" ", e.Actions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))}");
+                    break;
+                case "stale":   // 부하가 막 치려는 순간에 전투가 바뀐 때 — 예약된 타격이 다음 전투(번호)로 넘어가나. 넘어가면 없는 번호를 때려 죽거나 엉뚱한 사람이 맞는다
+                    PlatformHost.RunOnGame(() => { var g = GameWindow._active!; var b = g.Btl; var u = g._units.First(x => x.Alive); var w = g._db!.Works.Values.First(x => x.IsDamage);
+                        b._followerHits.Add((g._lastTime + 0.5, u, w, [g._units.Length + 40], [])); b._part1HurtStrikeRunning = true; b._skillLeader = 0;
+                        bool ok = g.Sys.StartBattle(I(1)); Log($"전투 {I(1)} 열기 {ok} — 넘어온 부하 타격 {b._followerHits.Count} · 둘레 타격 도는 중 {b._part1HurtStrikeRunning} · 치는 대장 {b._skillLeader}"); });
+                    break;
+                case "hitby":   // 사건 조건 301 만들기 — 때린이 맞은이 [1 = 쓰러뜨림]. 정해진 인물이 끝내야 이기는 전투를 시험할 때
+                    PlatformHost.RunOnGame(() => { var g = GameWindow._active!; var b = g.Btl; var by = b.EventFighters(I(1)).First(x => x.Alive && x.OnField); var to = b.EventFighters(I(2)).First();
+                        to.LastHitBy = by; if (p.Length > 3) b.KillUnit(to); b._eventCheckDue = 0xF; Log($"{by.ChrCode}(편 {by.Side}) 이 {to.ChrCode}(편 {to.Side}) 를 때림"); });
+                    break;
+                case "alone":   // 그 레코드의 편을 그 사람만 남기고, 다른 레코드를 곁에 세운다 — 남길이 다가갈이 (전투 0266)
+                    PlatformHost.RunOnGame(() => { var g = GameWindow._active!; var b = g.Btl; var last = b.EventFighters(I(1)).First(); var near = b.EventFighters(I(2)).First();
+                        foreach (var x in g._units.Where(x => x.Side == last.Side && x != last && x.Alive).ToList()) b.KillUnit(x);
+                        near.WarpTo(last.Col, last.Row + 1); b._eventCheckDue = 0xF; Log($"편 {last.Side} 은 {last.ChrCode} 만 남기고 {near.ChrCode} 를 곁에 세움"); });
+                    break;
+                case "evs":   // 지금 전투의 판 크기 · 사건 글(파트2 도)
+                    PlatformHost.RunOnGame(() => { var g = GameWindow._active!; Log($"전투 {g._scene.Id} 판 {g.Cols}×{g.Rows} 유닛 {g._units.Length}");
+                        foreach (var e in g.Btl._events) Log($"  사건 {e.Index} ×{e.MaxFire} 조건 {string.Join(" ", e.Conditions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))} → {string.Join(" ", e.Actions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))}"); });
                     break;
                 case "fields": Fields(I(1), I(2), I(3), p.Length > 4 ? I(4) : 60, game); break;   // 필드 전수 파트 from to [초]
                 case "story2": Story2(double.Parse(p[1]), p.Length > 2 ? I(2) : 0, game); break;   // 파트2 이야기 자동 진행 초 [이 번호 에피소드부터 — 앞 에피소드의 잠금 깃발을 세워 두고]

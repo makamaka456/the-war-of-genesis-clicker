@@ -117,6 +117,7 @@ internal sealed unsafe partial class BattleScene
     {
         _demo = null;
         _routine = null;
+        DropPendingStrikes();
         CancelTargeting();
         _turn = -1;
         _levelUpQueue.Clear();
