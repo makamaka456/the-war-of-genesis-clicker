@@ -156,7 +156,7 @@ internal sealed class TimedHitConfig
         try
         {
             Directory.CreateDirectory(UserDataFolder.Path);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            SafeFile.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* 못 적어도 이번에는 바뀐 대로 돈다 */ }
     }
@@ -298,7 +298,6 @@ internal sealed class TimedHit(GameWindow host)
         AllHit = Hits == _beat.Length;
         if (a != null && !aim)
         {
-            host.Stats.Timed(Math.Min(Hits, 2));   // 통계 — 둘 이상(여러 번 치기) · 하나(크리티컬) · 없음
             // 다 맞췄으면 다음 공격은 이 패턴이 가리키는 패턴(없으면 이 패턴 그대로), 아니면 처음으로.
             if (target != null)
             {

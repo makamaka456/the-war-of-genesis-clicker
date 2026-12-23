@@ -289,12 +289,18 @@ internal sealed unsafe partial class MosesScene
     }
 
     internal readonly Dictionary<int, UnitSprite?> _previewSprites = [];
+#if ANDROID
+    private readonly MemoryCap<UnitSprite?> _previewCap = new(24L << 20, s => s == null ? 0 : MemoryCap.Bytes(s._frames.Values));
+#endif
     internal Dictionary<int, (string Name, ushort SpriteCode)>? _previewManifests;
 
     /// <summary>모세스 화면에서 세워 보이는 인물 그림 — 전투에 이미 읽은 것을 쓰고, 없으면 assets/characters 에서 처음 쓸 때 읽는다. 없으면 null.</summary>
     internal UnitSprite? PreviewSprite(int chr)
     {
         if (host._sprites.TryGetValue(chr, out var loaded)) return loaded;
+#if ANDROID
+        _previewCap.Touch(chr);
+#endif
         if (_previewSprites.TryGetValue(chr, out var cached)) return cached;
         UnitSprite? sprite = null;
         try
@@ -309,7 +315,11 @@ internal sealed unsafe partial class MosesScene
             }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException) { }
-        return _previewSprites[chr] = sprite;
+        _previewSprites[chr] = sprite;
+#if ANDROID
+        _previewCap.Trim(_previewSprites);
+#endif
+        return sprite;
     }
 
     internal void DrawLegionCell(int ox, int oy, int dx, int dy, string name, uint color)

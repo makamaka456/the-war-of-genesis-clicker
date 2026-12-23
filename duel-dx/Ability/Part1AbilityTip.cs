@@ -58,7 +58,7 @@ internal static class Part1AbilityTip
             if (a.Hits > 1) where.Add($"타수 {a.Hits}");
             if (where.Count > 0) lines.Add(string.Join(" · ", where));
             var power = new List<string>();
-            if (a.PowerAdd > 0) power.Add($"세기 +{a.PowerAdd}²");
+            if (a.PowerAdd > 0 && a.Formula != 14) power.Add($"세기 +{a.PowerAdd}²");   // 아이스 실드의 세기 칸은 쓰이지 않는다
             if (a.Accuracy > 0 && a.Accuracy < 100) power.Add($"명중 {a.Accuracy}%");
             if (reach && a.Cost > 0) power.Add($"소울 {a.Cost}");
             if (power.Count > 0) lines.Add(string.Join(" · ", power));
@@ -94,7 +94,7 @@ internal static class Part1AbilityTip
     {
         var bits = new List<string>();
         void Diff(string label, int a, int b, string unit = "") { if (a != b) bits.Add($"{label} {a}{unit} → {b}{unit}"); }
-        if (now.PowerAdd != next.PowerAdd) bits.Add($"세기 +{now.PowerAdd}² → +{next.PowerAdd}²");
+        if (now.PowerAdd != next.PowerAdd && now.Formula != 14) bits.Add($"세기 +{now.PowerAdd}² → +{next.PowerAdd}²");
         Diff("타수", Math.Max(1, now.Hits), Math.Max(1, next.Hits));
         Diff("명중", now.Accuracy, next.Accuracy, "%");
         Diff("피해", now.DamagePercent, next.DamagePercent, "%");
@@ -130,7 +130,9 @@ internal static class Part1AbilityTip
         _ => formula switch
         {
             6 => "회복 — 최대 HP × 세기 ÷ 20000",
-            15 => "블래스 — 걸린 동안 차례마다 SOUL 이 +20 더 오른다(두 배로 빨리 찬다)",
+            // 아이스 실드(14) — 원본은 상태 10(+0x250)을 걸지만 AC · MR · 피해 셈은 그 칸을 안 읽는다(Part1Rules 538). 있는 그대로 적는다.
+            14 => "얼음 막을 두르는 겉모습뿐 — 방어 · 피해 · 능력치에는 효과가 없다",
+            15 => "블래스 — 차례마다 SOUL 이 +20 더 오른다(두 배로 빨리 찬다)",
             16 => "큐어 — 상태이상 · 강화 · 속성 부여를 모두 푼다",
             17 => "스피디 — 걸린 동안 SPD +8(이동 두 칸 더)",
             20 => "배리어 — 걸린 동안 마법 피해 0, 그 밖의 피해는 두 배",
@@ -169,8 +171,8 @@ internal static class Part1AbilityTip
     /// <summary>사거리(<c>Attack +0x21</c> 갈래, <c>0x10038ae0</c>) — 값은 반 칸 단위라 ÷ 2 칸.</summary>
     private static string RangeText(Part1Attack a) => a.RangeKind switch
     {
-        1 => $"사거리 (RANGE + {a.RangeValue}) ÷ 2칸",
-        2 => "사거리 무기 + RANGE 보정",
+        1 => "",   // 「(RANGE + n) ÷ 2칸」 식은 헷갈린다(사용자 요청) — 안 보인다. 실제 사거리는 판의 노란 칸으로 본다
+        2 => "사거리 무기",
         3 when a.RangeValue <= 1 => "사거리 제자리",
         3 => $"사거리 {Math.Max(1, (a.RangeValue + 1) / 2)}칸",
         4 => "사거리 무기",

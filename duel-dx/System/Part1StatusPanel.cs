@@ -84,7 +84,15 @@ internal sealed class Part1StatusPanel(GameWindow host)
 
     internal const int JobRowH = 24, JobBoxW = 150;
 
-    private (int X, int Y, int W, int H) JobChoiceRow(int i) => (_jobRow.X + 6, _jobRow.Y + _jobRow.H + 10 + i * JobRowH, JobBoxW - 12, JobRowH - 2);
+    private (int X, int Y, int W, int H) JobChoiceRow(int i) => JobGrid().Cell(i);
+
+    /// <summary>직업 목록 틀 — 직업 줄 아래, 화면에 다 안 들면 올리고 여러 열로(<see cref="ChoiceGrid"/>).</summary>
+    private ChoiceGrid JobGrid() => FitOnScreen(_jobChoices?.Count ?? 0, _jobRow.X, _jobRow.Y + _jobRow.H + 4, JobBoxW);
+
+    /// <summary>고를 것 목록을 보이는 화면(카메라) 안에 맞춘다 — 줄 높이 <see cref="JobRowH"/>, 안쪽 여백 6.</summary>
+    private ChoiceGrid FitOnScreen(int count, int x, int y, int colW) =>
+        ChoiceGrid.Fit(count, x, y, colW, JobRowH, 6, 0,
+                       host._camX + 4, host._camY + 4, host._camX + host.ViewWidth - 4, host._camY + host.ViewHeight - 4);
 
     /// <summary>
     /// 직업 줄을 누르면 — 바꿀 수 있는 직업 목록을 띄운다(원본 0x1009e6f0: Job.dat 머리 짝 다섯이 조건 — 그 어빌리티를 그 레벨 이상). 행동은 안 쓴다.
@@ -148,10 +156,14 @@ internal sealed class Part1StatusPanel(GameWindow host)
 
     /// <summary>떠 있는 장비 목록(슬롯을 누르면 그 칸에 낄 수 있는 가방의 아이템이 뜬다 — 원본 0x100925f0, 사용자 화면) — 0 은 「벗기」.</summary>
     private List<int>? _equipChoices;
+    private int _testEquipSlot = int.TryParse(Environment.GetEnvironmentVariable("DUELDX_P1EQUIP"), out int s) && s is >= 0 and < 5 ? s : -1;
     private int _equipSlot;
 
-    private (int X, int Y, int W, int H) EquipChoiceRow(int i) =>
-        (_equipRows[_equipSlot].X + 6, _equipRows[_equipSlot].Y + EquipRowH + 10 + i * JobRowH, EquipBoxW - 12, JobRowH - 2);
+    private (int X, int Y, int W, int H) EquipChoiceRow(int i) => EquipGrid().Cell(i);
+
+    /// <summary>장비 목록 틀 — 누른 칸 아래, 화면에 다 안 들면 올리고 여러 열로(버그 리포트 #154 · #163).</summary>
+    private ChoiceGrid EquipGrid() =>
+        FitOnScreen(_equipChoices?.Count ?? 0, _equipRows[_equipSlot].X, _equipRows[_equipSlot].Y + EquipRowH + 4, EquipBoxW);
 
     internal const int EquipBoxW = 190;
 
@@ -205,14 +217,14 @@ internal sealed class Part1StatusPanel(GameWindow host)
     /// </summary>
     private static readonly Dictionary<string, string> StatTips = new()
     {
-        ["Str"] = "STR — 칼 · 도끼 같은 무기 공격의 세기(무기 공격력 + 10) × STR,$n창 · 활 · 둘째 손 무기 식에도 들어간다$n싸울 때는 SOUL 로 깎인다(150 이면 그대로)",
-        ["Dex"] = "DEX — 피하기 확률(DEX × 100 ÷ (상대 명중값 + DEX)) · 막기 확률$n총 · 단검 공격의 세기((DEX + SKILL) × 무게)$n싸울 때는 SOUL 로 깎인다",
-        ["Int"] = "INT — 마법 피해 · 회복 · 상태이상 거는 힘(INT²)$n싸울 때는 SOUL 로 깎인다",
-        ["Skill"] = "SKILL — 무기 공격의 세기(창 · 활 · 총 · 둘째 손 무기 식)$n싸울 때는 SOUL 로 깎인다",
+        ["Str"] = "STR — 칼 · 도끼 같은 무기 공격의 세기(무기 공격력 + 10) × STR,$n창 · 활 · 둘째 손 무기 식에도 들어간다$n싸울 때는 SOUL 이 낮을수록 약해진다(SOUL 150 이면 그대로, 0 이면 ⅓)",
+        ["Dex"] = "DEX — 피하기 확률(DEX × 100 ÷ (상대 명중값 + DEX)) · 막기 확률$n총 · 단검 공격의 세기((DEX + SKILL) × 무게)$n싸울 때는 SOUL 이 낮을수록 약해진다(SOUL 150 이면 그대로, 0 이면 ⅓)",
+        ["Int"] = "INT — 마법 피해 · 회복 · 상태이상 거는 힘(INT²)$n싸울 때는 SOUL 이 낮을수록 약해진다(SOUL 150 이면 그대로, 0 이면 ⅓)",
+        ["Skill"] = "SKILL — 무기 공격의 세기에 들어간다$n(DEX + SKILL) × 무게 · (무게 + 공격력 + 20) × SKILL 같은 식 — 무기마다 식이 다르다$n싸울 때는 SOUL 이 낮을수록 약해진다(SOUL 150 이면 그대로, 0 이면 ⅓)",
         ["Luck"] = "LUCK — 상태이상을 버티는 힘(100 − LUCK % 로 걸린다)$n처치할 때 받는 eld(LUCK × 상대 경험치 ÷ 1000)",
         ["Spd"] = "SPD — 이동력(SPD × 2 — 평지 한 칸 4, 높이 한 단 +2)",
-        ["Ac"] = "AC — 무기 · 물리 공격을 받을 때의 방어(피해 = 세기 ÷ AC)$n싸울 때는 SOUL 로 깎인다",
-        ["Mr"] = "MR — 마법 공격을 받을 때의 방어(피해 = 세기 ÷ MR)$n상태이상 · 보조 마법이 걸리는 길이에도 들어간다$n싸울 때는 SOUL 로 깎인다",
+        ["Ac"] = "AC — 무기 · 물리 공격을 받을 때의 방어(피해 = 세기 ÷ AC)$n싸울 때는 SOUL 이 낮을수록 약해진다(SOUL 150 이면 그대로, 0 이면 ⅓)",
+        ["Mr"] = "MR — 마법 공격을 받을 때의 방어(피해 = 세기 ÷ MR)$n상태이상 · 보조 마법이 걸리는 길이에도 들어간다$n싸울 때는 SOUL 이 낮을수록 약해진다(SOUL 150 이면 그대로, 0 이면 ⅓)",
         ["Wtp"] = "WTP — 차례가 오는 간격(틱) — 작을수록 자주 움직인다",
     };
 
@@ -377,7 +389,7 @@ internal sealed class Part1StatusPanel(GameWindow host)
             if (_offMembers[i] == _offChr) host.UiStroke(cx - 1, cy - 1, StripCell, StripCell, 0xFFFFE080);
             else if (hot) host.UiStroke(cx - 1, cy - 1, StripCell, StripCell, 0xFFB0C8FF);
         }
-        host.UiRightText("←/→", x + total - 8, y0 + 13, 0xFF8098C8, 11);
+        host.UiRightText("←/→ · Q/E", x + total - 8, y0 + 13, 0xFF8098C8, 11);
 
         int y = y0 + StripH + StripGap;
         int maxHp = Math.Max(1, chr.MaxHp);
@@ -421,8 +433,18 @@ internal sealed class Part1StatusPanel(GameWindow host)
         {
             if (_layer) host.UiSprite(faceObs, 0, 0, x + 30, y + 30);
             else host.DrawUi(faceObs, 0, 0, x + 30, y + 30, GameWindow.UiBlend.Alpha);
+            // 레벨 — 얼굴 아래 가운데에 작게(사용자 요청: 얼굴 위에 얹으면 그림을 가린다).
+            if (host.UiFor(faceObs)?.FrameAt(0, 0) is { } f)
+            {
+                string lv = $"Lv {chr.Level}";
+                int lw = host.UiGetText(lv, GameWindow.White, 9).W, fl = x + 30 + f.X, fb = y + 30 + f.Y + f.H;
+                host.UiText(lv, fl + (f.W - lw) / 2, fb, 0xFFFFE080, 9);
+            }
         }
-        host.UiText(chr.Name, x + 60, y + 10, 0xFFFFE080, 13);
+        // 이름 — 길면 글자를 줄여 패널 안에 둔다(사용자 지적: 「크리스티앙 메디치」가 넘쳤다).
+        float nameSize = 13;
+        while (nameSize > 9 && host.UiGetText(chr.Name, 0xFFFFE080, nameSize).W > W - 66) nameSize -= 0.5f;
+        host.UiText(chr.Name, x + 60, y + 10 + (int)((13 - nameSize) / 2), 0xFFFFE080, nameSize);
         int affiliation = chr.Fields[6];
         host.UiText(affiliation >= 0 && affiliation < Affiliations.Length ? Affiliations[affiliation] : "", x + 60, y + 28, 0xFFB0C0D8, 11);
         _jobRow = (x + 56, y + 42, W - 62, 16);
@@ -560,14 +582,16 @@ internal sealed class Part1StatusPanel(GameWindow host)
         if (anyLocked)
             host.UiText($"다른 직업에서 배운 것 {otherJob}개", lx + 8, ly + 6 + rows.Count * RowH + (teach.Count > 0 ? 16 : 0) + 2, 0xFF808890, 10);
 
+        // DUELDX_P1EQUIP=<칸> — 처음 그릴 때 그 칸의 장비 목록을 한 번 연다(화면 밖 시험용 — 목록이 화면 안에 드는지).
+        if (_testEquipSlot >= 0) { int slot = _testEquipSlot; _testEquipSlot = -1; OpenEquipChoices(Part1Game.ChrBase + chr.Code, slot); }
+
         // 장비 목록 — 누른 슬롯 아래에 틀 창, 줄마다 그림 · 이름. 짚은 줄은 아이템 설명.
         if (_equipChoices is { } equipChoices)
         {
             hoverItem = null;
-            var (ex, ey, _, _) = _equipRows[_equipSlot];
-            int eh = 12 + equipChoices.Count * JobRowH;
-            host.UiFill(ex, ey + EquipRowH + 4, EquipBoxW, eh, 0xFF201838);
-            host.UiFrame(ex, ey + EquipRowH + 4, EquipBoxW, eh);
+            var grid = EquipGrid();
+            host.UiFill(grid.Left, grid.Top, grid.Width, grid.Height, 0xFF201838);
+            host.UiFrame(grid.Left, grid.Top, grid.Width, grid.Height);
             for (int i = 0; i < equipChoices.Count; i++)
             {
                 var (rx, ry, rw, rh) = EquipChoiceRow(i);
@@ -587,8 +611,9 @@ internal sealed class Part1StatusPanel(GameWindow host)
         {
             hoverItem = null;
             // 틀 바탕이 비쳐 뒤 패널 글이 보였다 — 먼저 불투명하게 깐다.
-            host.UiFill(_jobRow.X, _jobRow.Y + _jobRow.H + 4, JobBoxW, 12 + choices.Count * JobRowH, 0xFF201838);
-            host.UiFrame(_jobRow.X, _jobRow.Y + _jobRow.H + 4, JobBoxW, 12 + choices.Count * JobRowH);
+            var grid = JobGrid();
+            host.UiFill(grid.Left, grid.Top, grid.Width, grid.Height, 0xFF201838);
+            host.UiFrame(grid.Left, grid.Top, grid.Width, grid.Height);
             for (int i = 0; i < choices.Count; i++)
             {
                 var (rx, ry, rw, rh) = JobChoiceRow(i);

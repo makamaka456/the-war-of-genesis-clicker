@@ -60,6 +60,10 @@ internal sealed class Part1Auto(GameWindow host)
             return;
         }
         if (Hold && shell.Chapter._open) return;
+#if ANDROID
+        if (host.Sys._confirm != null) { host.Sys._confirm = null; Wait(); return; }   // 「턴을 종료하시겠습니까?」 — 두면 다음 전투가 그 창에 막혀 안 시작한다
+        if (shell.Chapter._open && !shell.Chapter.Events.Idle && shell.Chapter.Events is { Talk: null, Choice: null }) return;   // 사건이 도는 사이에 다른 장소로 가면 남은 사건을 잃는다(사람은 못 누른다)
+#endif
         if (shell.Chapter._open) { ChapterStep(shell.Chapter); return; }
         if (shell.Timeline._open && Tutorial) { Log("tutorial done — timeline"); Wait(9999); return; }
         if (shell.Timeline._open) { NextChapter(shell, "timeline"); return; }
@@ -67,6 +71,10 @@ internal sealed class Part1Auto(GameWindow host)
         if (Ending && !_newGameDone) { _newGameDone = true; Log("ending — open chapter 56"); host.LeaveScene(() => shell.Chapter.Open(56)); Wait(); return; }
         // 파트1 타이틀 — 처음이면 NEW GAME, 진 뒤면 CONTINUE.
         if (!_newGameDone) { _newGameDone = true; Log(Tutorial ? "tutorial" : FromSave ? "continue from save" : "new game"); shell.Press(Tutorial ? Part1TitleScreen.ButtonTutorial : FromSave ? Part1TitleScreen.ButtonContinue : Part1TitleScreen.ButtonNewGame); }
+#if ANDROID
+        // 시험 전용 — 같은 자리에서 거듭 지면(지는 것이 맞는 전투를 DUELDX_WIN 이 이겨 버리는 때) 그 챕터를 건너뛴다.
+        else if (_losses % 4 == 3) { _losses++; _stuck.Add(host.Part1.ChapterId); Log($"chapter {host.Part1.ChapterId} STUCK (losses)"); NextChapter(shell, "losses"); }
+#endif
         else { _losses++; Log($"continue after loss #{_losses}"); shell.Press(Part1TitleScreen.ButtonContinue); }
         Wait();
     }
@@ -89,10 +97,16 @@ internal sealed class Part1Auto(GameWindow host)
         for (int i = 0; i < chapter.Places.Count; i++)
         {
             var place = chapter.Places[i];
-            if (_tried.Contains(i) || !(place.IsBattle && !host.Part1.Cleared.Contains(place.Target) || place.IsTown)) continue;
+#if ANDROID
+            bool waits = !place.IsBattle && !place.IsTown && screen.Events.WaitsOnArrival(i);   // 닿으면 사건이 터지는 길목도 간다
+#else
+            const bool waits = false;
+#endif
+            if (_tried.Contains(i) || !(place.IsBattle && !host.Part1.Cleared.Contains(place.Target) || place.IsTown || waits)) continue;
             _tried.Add(i);
-            Log($"chapter {chapter.Id} press place {i} ({(place.IsBattle ? $"battle {place.Target}" : $"town {place.Target}")})");
-            screen.GoTo(i);   // 이웃 · 턴 제한 없이 곧장 옮겨 들어간다
+            Log($"chapter {chapter.Id} press place {i} ({(place.IsBattle ? $"battle {place.Target}" : place.IsTown ? $"town {place.Target}" : "road")})");
+            if (waits) screen.MoveTo(i);
+            else screen.GoTo(i);   // 이웃 · 턴 제한 없이 곧장 옮겨 들어간다
             Wait();
             return;
         }

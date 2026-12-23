@@ -25,12 +25,19 @@ internal sealed unsafe partial class MoviePlayer(GameWindow host)
 
     /// <summary>풀어 둔 영상 컷(번호 → 컷들). 처음 쓸 때 읽는다. 없으면 빈 배열.</summary>
     internal readonly Dictionary<int, SpriteFrame[]> _movieFrames = [];
+#if ANDROID
+    /// <summary>기술 영상은 하나에 18 MB 안팎 — 오래 안 튼 것부터 버린다(지금 도는 영상은 둔다).</summary>
+    private readonly MemoryCap<SpriteFrame[]> _movieCap = new(48L << 20, MemoryCap.Bytes);
+#endif
 
     /// <summary>영상 초당 컷 — 0034·0061 은 15, 나머지는 30(PyAV 로 잰 값).</summary>
     internal static double MovieFps(int movie) => movie is 34 or 61 ? 15 : 30;
 
     internal SpriteFrame[] MovieFrames(int movie)
     {
+#if ANDROID
+        _movieCap.Touch(movie);
+#endif
         if (_movieFrames.TryGetValue(movie, out var cached)) return cached;
         var frames = new List<SpriteFrame>();
         try
@@ -57,7 +64,11 @@ internal sealed unsafe partial class MoviePlayer(GameWindow host)
         // DUELDX_NOMOVPNG=1 — 시험 문: PNG 를 안 읽고 원본 풀기 길을 본다.
         if (frames.Count > 0 && Environment.GetEnvironmentVariable("DUELDX_NOMOVPNG") == "1") frames.Clear();
         if (frames.Count == 0) frames.AddRange(DecodeOriginal(movie));
-        return _movieFrames[movie] = [.. frames];
+        var made = _movieFrames[movie] = [.. frames];
+#if ANDROID
+        _movieCap.Trim(_movieFrames, m => m == movie || _movies.Exists(p => p.Movie == m));
+#endif
+        return made;
     }
 
     /// <summary>원본 <c>Mov\NNNN.mov</c>(Bink 1)를 컷마다 0xAARRGGBB 로 푼다 — 원본 폴더를 모르거나 못 풀면 빈 목록.</summary>

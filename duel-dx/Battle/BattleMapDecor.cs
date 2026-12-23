@@ -77,6 +77,9 @@ internal sealed unsafe partial class GameWindow
     {
         var decor = _scene.MapDecor;
         if (decor.Count == 0) return false;
+#if ANDROID
+        if (!ReferenceEquals(_decorScene, _scene)) DecorPictures.Clear();   // 지난 전투의 장식 그림을 끝까지 쥐지 않게
+#endif
         if (!ReferenceEquals(_decorScene, _scene)) { _decorScene = _scene; _decorStart = _lastTime; }
         long ticks = (long)Math.Max(0, (_lastTime - _decorStart) * TicksPerSecond);
         int top0 = GridTop + BoardPad;

@@ -25,6 +25,36 @@ internal sealed unsafe partial class GameWindow
 
     /// <summary>지금 받고 있는 효과음(번호) — 같은 것을 두 번 걸지 않게.</summary>
     internal readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> _sfxFetching = new();
+#if ANDROID
+    // 들은 효과음을 끝까지 쥐고 있어 오래 할수록 메모리가 는다(파트1 스무 챕터에 1,084개 · 354 MB) — 폰에서는 안드로이드가 게임을 꺼 버린다.
+    // SfxLimit 을 넘으면 오래 안 쓴 것부터 버린다. 방금(2분 안) 쓴 것은 넘어도 둔다. 버린 소리를 다시 틀면 이 기기의 파일에서 다시 읽는다.
+    internal static long SfxLimit = 64L << 20, SfxKeepMs = 120_000;
+    private readonly Dictionary<int, long> _sfxUsed = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> _sfxDropped = new();
+    private long _sfxBytes;
+
+    /// <summary>방금 썼다고 적는다 — <c>_sfx</c> 를 잠근 채 부른다.</summary>
+    internal void TouchSfx(int sound) => _sfxUsed[sound] = Environment.TickCount64;
+
+    /// <summary>새로 넣은 뒤 — 크기를 더하고, 넘쳤으면 오래된 것부터 버린다. <c>_sfx</c> 를 잠근 채 부른다.</summary>
+    private void TrimSfx(int added)
+    {
+        TouchSfx(added);
+        _sfxDropped.TryRemove(added, out _);
+        if ((_sfxBytes += 2L * _sfx[added].Samples.Length) <= SfxLimit) return;
+        _sfxBytes = _sfx.Values.Sum(p => 2L * p.Samples.Length);   // 같은 번호를 다시 넣었거나 표 밖에서 넣은 것까지 바로 센다
+        long old = Environment.TickCount64 - SfxKeepMs;
+        foreach (var (id, _) in _sfx.Keys.Select(k => (k, _sfxUsed.GetValueOrDefault(k))).Where(u => u.Item2 < old).OrderBy(u => u.Item2).ToList())
+        {
+            if (_sfxBytes <= SfxLimit * 3 / 4) break;
+            _sfxBytes -= 2L * _sfx[id].Samples.Length;
+            _sfx.Remove(id);
+            _sfxUsed.Remove(id);
+            _sfxDropped[id] = true;
+            _sfxFetching.TryRemove(id, out _);   // 「찾아 본 번호」 표시가 남으면 다시는 안 읽는다
+        }
+    }
+#endif
     internal readonly Dictionary<int, ObsMotionTable?> _effectTables = [];
     internal readonly SoundQueue _pendingSounds = [];
     internal readonly Dictionary<int, (int[] Hurt, int[] Call)> _voices = [];
@@ -156,7 +186,11 @@ internal sealed unsafe partial class GameWindow
     {
         foreach (int sound in sounds.Distinct().ToList())
         {
+#if ANDROID
+            lock (_sfx) if (_sfx.ContainsKey(sound)) { TouchSfx(sound); continue; }
+#else
             lock (_sfx) if (_sfx.ContainsKey(sound)) continue;
+#endif
             if (!_sfxFetching.TryAdd(sound, true)) continue;
             System.Threading.Tasks.Task.Run(() =>
             {
@@ -165,7 +199,11 @@ internal sealed unsafe partial class GameWindow
                     if (AssetPack.Fetch("sounds", $"{sound:D4}.wav", 60) is { } got)
                     {
                         var parsed = WaveSound.Parse(File.ReadAllBytes(got));
+#if ANDROID
+                        lock (_sfx) { _sfx[sound] = parsed; TrimSfx(sound); }
+#else
                         lock (_sfx) _sfx[sound] = parsed;
+#endif
                     }
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException) { }
@@ -202,7 +240,13 @@ internal sealed unsafe partial class GameWindow
         if (Environment.GetEnvironmentVariable("DUELDX_ASSETLOG") is { Length: > 0 } assetLog)
             try { File.AppendAllText(assetLog, $"sounds/{sound:D4}.wav" + Environment.NewLine); } catch (IOException) { }
         // 파트1 효과음은 이 PC 의 원본 폴더에서 바로 푼다(내려받기가 아니다) — 그 자리에서 기다려 이번에도 난다.
-        if (!loaded && sound >= Part1Game.ObsBase && PrefetchSound(sound) is { } task && task.Wait(300))
+#if ANDROID
+        bool wait = sound >= Part1Game.ObsBase || _sfxDropped.ContainsKey(sound);   // 버렸던 소리도 기다려 이번에 난다(TrimSfx)
+        lock (_sfx) if (loaded) TouchSfx(sound);
+#else
+        bool wait = sound >= Part1Game.ObsBase;
+#endif
+        if (!loaded && wait && PrefetchSound(sound) is { } task && task.Wait(300))
             lock (_sfx) loaded = _sfx.TryGetValue(sound, out pcm);
         else if (!loaded) PrefetchSound(sound);
         var (left, right) = SndPan(screenX);
@@ -230,8 +274,17 @@ internal sealed unsafe partial class GameWindow
     /// </summary>
     internal System.Threading.Tasks.Task? PrefetchSound(int sound)
     {
+#if ANDROID
+        lock (_sfx) if (_sfx.ContainsKey(sound)) { TouchSfx(sound); return System.Threading.Tasks.Task.CompletedTask; }
+#else
         lock (_sfx) if (_sfx.ContainsKey(sound)) return System.Threading.Tasks.Task.CompletedTask;
+#endif
+#if ANDROID
+        // 일이 표에 적히기도 전에 끝나면 끝난 일이 표에 남는다 — 버렸던 소리(TrimSfx)를 다시 읽을 때 그것에 막히지 않게 도는 것만 본다.
+        if (_sfxTasks.TryGetValue(sound, out var running) && !running.IsCompleted) return running;
+#else
         if (_sfxTasks.TryGetValue(sound, out var running)) return running;
+#endif
         if (!_sfxFetching.TryAdd(sound, true)) return null;
         var task = System.Threading.Tasks.Task.Run(() =>
         {
@@ -240,7 +293,11 @@ internal sealed unsafe partial class GameWindow
                 if (AssetPack.Fetch("sounds", $"{sound:D4}.wav", 60) is { } got)
                 {
                     var parsed = WaveSound.Parse(File.ReadAllBytes(got));
+#if ANDROID
+                    lock (_sfx) { _sfx[sound] = parsed; TrimSfx(sound); }
+#else
                     lock (_sfx) _sfx[sound] = parsed;
+#endif
                 }
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException) { }
@@ -391,7 +448,15 @@ internal sealed unsafe partial class GameWindow
                 // 파트1 곡(BGM 20000 + n)은 사용자의 파트1 폴더 BGMs 에서 풀어 쓴다.
                 if (id >= Part1Game.BgmBase)
                 {
-                    var part1 = CachedClip(id) ?? Part1CdMusic.Music(id - Part1Game.BgmBase, BattleScene.Trace ? _backgroundTrace.Enqueue : null);   // 곡 15 · 29 는 시디 트랙(0x100094a0)
+                    PcmSound? part1;
+                    // 한 곡을 푸는 데 수십 MB 가 든다 — 곡이 잇따라 바뀌면 겹쳐 풀지 않게 줄을 세우고, 그새 다른 곡을 걸었으면 안 푼다(3초 넘게 막히면 그냥 푼다).
+                    bool alone = Monitor.TryEnter(_musicDecode, 3000);
+                    try
+                    {
+                        if (request != Volatile.Read(ref _musicRequest)) return;
+                        part1 = CachedClip(id) ?? Part1CdMusic.Music(id - Part1Game.BgmBase, BattleScene.Trace ? _backgroundTrace.Enqueue : null);   // 곡 15 · 29 는 시디 트랙(0x100094a0)
+                    }
+                    finally { if (alone) Monitor.Exit(_musicDecode); }
                     if (request != Volatile.Read(ref _musicRequest)) return;
                     if (part1 == null) { _mixer.StopMusic(); return; }
                     _mixer.MusicVolume = MusicVolumeFor(id);
@@ -406,7 +471,12 @@ internal sealed unsafe partial class GameWindow
                 // 곡 파일이 없으면 조용하다(Btl 0014 의 머리 곡 5 — 원본은 무음) — 전에는 앞 곡이 계속 났다(ba-21 sound D10).
                 if (!File.Exists(path)) { if (request == Volatile.Read(ref _musicRequest)) _mixer.StopMusic(); return; }
                 // 이미 풀어 둔 곡(승패 곡 3392·55 는 결과가 설 때 길이를 재느라 푼다)은 다시 풀지 않는다 — 1~2초 무음이 없다(ba-21 sound D7).
-                var pcm = CachedClip(id) ?? BinkAudio.Open(path).Decode();
+                PcmSound pcm;
+                lock (_musicDecode)
+                {
+                    if (request != Volatile.Read(ref _musicRequest)) return;
+                    pcm = CachedClip(id) ?? BinkAudio.Open(path).Decode();
+                }
                 if (request != Volatile.Read(ref _musicRequest)) return;
                 // 푸는 동안 517 페이드가 크기를 옮겼을 수 있다 — 지금 크기로 튼다(B.G.M 설정은 믹서가 곱한다).
                 _mixer.MusicVolume = MusicVolumeFor(id);
@@ -421,6 +491,9 @@ internal sealed unsafe partial class GameWindow
 
     /// <summary>다 풀린(믹서에 넘긴 · 못 찾은) 마지막 곡 걸기 번호표 — <see cref="_musicRequest"/> 와 다르면 아직 푸는 중.</summary>
     private int _musicReady;
+
+    /// <summary>곡 풀기 줄 — 한 번에 한 곡만 푼다.</summary>
+    private readonly object _musicDecode = new();
 
     /// <summary>소리 없이 건 곡(소리 끔 · BGM 꺼짐) — (번호표, 곡, 되풀이, 건 때). 곡 시계 <see cref="MusicTrack"/> 가 길이로 돈다.</summary>
     private (int Request, int Id, bool Loop, long Start)? _silentTrack;
@@ -463,6 +536,10 @@ internal sealed unsafe partial class GameWindow
 
     /// <summary>이미 푼 대사 소리(BGM 번호 → 소리) — 행동 500 이 같은 것을 두 번 풀지 않게.</summary>
     internal readonly Dictionary<int, PcmSound> _eventVoices = [];
+#if ANDROID
+    /// <summary>한 번 들은 대사 음성을 끝까지 쥐던 것(이야기 장면 예순 개에 75 MB) — 오래된 것부터 버린다.</summary>
+    private readonly MemoryCap<PcmSound> _voiceCap = new(16L << 20, p => 2L * p.Samples.Length);
+#endif
 
     /// <summary>
     /// 전투 이벤트 행동 500 — <c>BGM\NNNN.bgm</c> 을 <b>한 번</b> 틀고 그 소리가 끝날 때까지 이벤트를 멈춘다.
@@ -560,7 +637,11 @@ internal sealed unsafe partial class GameWindow
                 if (File.Exists(path)) pcm = BinkAudio.Open(path).Decode();
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or DirectoryNotFoundException) { }
+#if ANDROID
+            if (pcm != null) lock (_eventVoices) { _eventVoices[id] = pcm; _voiceCap.Touch(id); _voiceCap.Trim(_eventVoices); }
+#else
             if (pcm != null) lock (_eventVoices) _eventVoices[id] = pcm;
+#endif
             then(pcm);
         });
     }
@@ -718,18 +799,18 @@ internal sealed unsafe partial class GameWindow
     /// 동작을 시작할 때(<paramref name="delay"/> 초 뒤에 시작하는 셈으로), 그 모션(과 자식 이펙트 모션)의 소리를 틱에 맞춰 예약한다.
     /// 파트1 자식(살라딘 동작 14 의 자식 Obs 227 처럼 <see cref="Part1Game.ObsBase"/> 위 번호)은 이펙트 표(assets/effects)에 없어 파트1 그림에서 읽는다.
     /// </summary>
-    internal void ScheduleActionSounds(UnitState u, int action, double delay = 0)
+    internal void ScheduleActionSounds(UnitState u, int action, double delay = 0, double rate = 1)
     {
         if (!_sprites.TryGetValue(u.ChrCode, out var sprite) || sprite.Clip(action, u.Facing) is not { } clip) return;
         float x = Btl.UnitFoot(u).X;                          // 좌우 소리(감사4 S1) — 그 인물의 발 자리
         double t0 = _lastTime + delay;
-        foreach (var (start, sound) in clip.Sounds) _pendingSounds.Add((t0 + start / TicksPerSecond, sound, x));
+        foreach (var (start, sound) in clip.Sounds) _pendingSounds.Add((t0 + start / TicksPerSecond / rate, sound, x));
         foreach (var (start, obs, motion, _, _, _, _) in clip.Children)
         {
             var child = _effectTables.GetValueOrDefault(obs)?.Clips.GetValueOrDefault(motion)
                         ?? (obs > Part1Game.ObsBase ? UiFor(obs)?.Clip(motion) : null);
             if (child == null) continue;
-            foreach (var (s, sound) in child.Sounds) _pendingSounds.Add((t0 + (start + s) / TicksPerSecond, sound, x));
+            foreach (var (s, sound) in child.Sounds) _pendingSounds.Add((t0 + (start + s) / TicksPerSecond / rate, sound, x));
         }
     }
 

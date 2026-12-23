@@ -106,6 +106,14 @@ internal sealed unsafe partial class GameWindow : IDisposable
         if (_battleLoaded && _scene.IsPart1 && BoardIsMap && !Fld.FieldOpen && !Mos._mosesOpen) return Btl.Part1Occlusion.Pick(col, by, Part1RowAt(col, by));
         // 높이가 다른 칸들의 윗면이 같은 자리에 겹칠 수 있다 — 앞(아래) 칸부터 보되, 벽 칸(플래그 &9 — 못 들어가는 칸)은 뒤에 설 수 있는 칸이
         // 겹쳐 있으면 양보한다. 전에는 높은 벽 칸이 그 뒤 바닥 칸의 클릭을 가로챘다(Btl 0298 의 (21,12) 가 줄 16 으로 잡힘).
+        // 물체(상자 · 문 …)가 선 칸이 겹쳐 있으면 그 칸이 먼저다 — 물체 그림은 지도 그림 위에 그려져 눈에 보이는데, 앞의 높은 칸 윗면이 겹치면
+        // 그 칸이 클릭을 가로챘다(버그 리포트 #164: Btl 219 의 (13,26) 상자를 높이 4 인 (13,29) 가 가려 눌리지 않았다).
+        if (_battleLoaded && _map is not null && !Fld.FieldOpen && !Mos._mosesOpen)
+            for (int row = Rows - 1; row >= 0; row--)
+            {
+                int top = CellTop(col, row);
+                if (by >= top && by < top + TileH && Btl.ObjectAt(col, row) != null) return row;
+            }
         int wall = -1;
         for (int row = Rows - 1; row >= 0; row--)
         {
@@ -182,6 +190,9 @@ internal sealed unsafe partial class GameWindow : IDisposable
 
     internal ObtMapImage? _map;
     internal Dictionary<int, UnitSprite> _sprites = [];
+#if ANDROID
+    private readonly MemoryCap<UnitSprite> _spriteCap = new(48L << 20, s => MemoryCap.Bytes(s._frames.Values));
+#endif
 
     /// <summary>인물마다 읽어 둔 그림이 어느 레코드 그림(+0xc) 값으로 읽은 것인가 — 바뀌면 다시 읽는다.</summary>
     internal readonly Dictionary<int, int> _spriteCodes = [];
@@ -291,6 +302,12 @@ internal sealed unsafe partial class GameWindow : IDisposable
                 _loadError = $"{(name.Length > 0 ? name : "인물")}({chrCode}) 그림을 못 읽었습니다";
             }
         }
+#if ANDROID
+        // 지난 전투들의 인물 그림을 끝까지 쥐던 것(파트1 열 챕터에 128 MB) — 지금 판에 없는 것 가운데 오래된 것부터 버린다. 다시 나오면 위에서 다시 읽는다.
+        foreach (int chr in _units.Select(u => u.ChrCode).Distinct()) _spriteCap.Touch(chr);
+        var onBoard = _units.Select(u => u.ChrCode).ToHashSet();
+        _spriteCap.Trim(sprites, onBoard.Contains);
+#endif
         _sprites = sprites;
         // 그림이 없는 인물은 판에서 뺀다 — 안 그러면 보이지도 않는 인물 때문에 승패가 안 난다.
         if (_units.Any(u => !sprites.ContainsKey(u.ChrCode)))
@@ -727,6 +744,16 @@ internal sealed unsafe partial class GameWindow : IDisposable
             Pad.Poll();   // 게임 패드 — 누른 단추를 키 누름으로 넘긴다
             if (Win32.GetCursorPos(out var cursorAfter)) _padCursor = cursorAfter;
             if (!_running) break;
+#if ANDROID
+            // 앱이 뒤에 있으면 게임도 멈춰 둔다(시계째) — 전화를 받는 동안 대사 · 영상 · 적 차례가 안 보는 사이에 지나가지 않게.
+            if (PlatformHost.InBackground)
+            {
+                clock.Stop();
+                PlatformHost.WaitForeground(250);
+                continue;
+            }
+            clock.Start();
+#endif
 
             // 게임 시계 — 실제로 흐른 시간 × 게임 속도. 모션·걷기·이펙트·소리 예약이 모두 이 시계를 보므로 함께 빨라진다.
             double real = clock.Elapsed.TotalSeconds, dt = Math.Min(real - _realTime, 0.1) * _gameSpeed / 100.0;
@@ -883,6 +910,18 @@ internal sealed unsafe partial class GameWindow : IDisposable
             case Win32.WM_IME_ENDCOMPOSITION when LegionEditScr.TextActive:
                 LegionEditScr.OnComposition("");
                 break;
+            // 파트1 전직 트리의 직업 찾기 칸 — 같은 길(사용자 요청).
+            case Win32.WM_CHAR when JobTree.SearchActive:
+                JobTree.OnChar((char)(long)wParam);
+                return IntPtr.Zero;
+            case Win32.WM_IME_STARTCOMPOSITION when JobTree.SearchActive:
+                return IntPtr.Zero;
+            case Win32.WM_IME_COMPOSITION when JobTree.SearchActive:
+                JobTree.OnComposition(Win32.CompositionString(hWnd));
+                break;
+            case Win32.WM_IME_ENDCOMPOSITION when JobTree.SearchActive:
+                JobTree.OnComposition("");
+                break;
             case Win32.WM_CHAR when CharEditScr.SearchActive:
                 CharEditScr.OnChar((char)(long)wParam);
                 return IntPtr.Zero;
@@ -898,6 +937,10 @@ internal sealed unsafe partial class GameWindow : IDisposable
                 Btl._heldMoveKeys.Remove((int)wParam);
                 return IntPtr.Zero;
             // 단축키 설정 창은 메뉴 막대 창들과 같이 맨 위에 그리므로 휠도 먼저 받는다 — 전에는 파트1 연대표 · 모드 창이 먼저 먹었다(버그 리포트 #107).
+            // 파트1 챕터 지도 — 휠로 지도 줌인 · 줌아웃(사용자 요청). 창 · 메뉴 · 대사가 떠 있으면 지나간다.
+            case Win32.WM_MOUSEWHEEL when Part1TitleScr.ChapterOnTop && !DragScroll.AnyToolWindow() && !Sys.SystemOpen && !SlotsScr.SlotsOpen && !JobTree._open && !PartyTable._open
+                                          && Part1TitleScr.Chapter.OnWheel((short)(((long)wParam >> 16) & 0xFFFF) / 120, _mouse.X, _mouse.Y):
+                return IntPtr.Zero;
             case Win32.WM_MOUSEWHEEL when _keysOpen:
                 ScrollKeys(-(short)(((long)wParam >> 16) & 0xFFFF) / 120);   // 단축키 목록을 굴린다
                 return IntPtr.Zero;
@@ -1076,6 +1119,9 @@ internal sealed unsafe partial class GameWindow : IDisposable
         // 대사는 아무 키로나 한 줄씩 넘기고, <b>Esc 면 그 장면을 통째로</b> 건너뛴다 — 대사뿐 아니라 기다림·걷기·전환까지.
         if (ProgressScr._progressOpen) { if (key == Win32.VK_ESCAPE) ProgressScr.ToggleProgress(); return; }
         if (_afterFadeOut != null) return;     // 장면을 떠나는 페이드 동안은 입력을 안 받는다
+        // 타워 디펜스(td-1) — 대사보다 먼저 받는다. 뒤에서 도는 타이틀 배경 전투의 대사가 Space · WASD 를 먹어 웨이브가 안 불렸다.
+        // 그 위에 연 창(설정 · 알림 · 동의 · 단축키)은 그대로 제 키를 받는다.
+        if (!NotesScr.Open && !ConsentScr.Open && !SettingsScr._open && !_keysOpen && _towerDef?.OnKey(key) == true) return;
         if (key == Win32.VK_ESCAPE && Tlk.SkipScene()) return;
         if (Tlk.OnTalkInput(skipAll: key == Win32.VK_ESCAPE)) return;
         if ((key == Win32.VK_RETURN || key == Win32.VK_SPACE) && Btl.OnPart1NarrationClick()) return;   // 파트1 전투 해설 상자(202)
@@ -1092,6 +1138,7 @@ internal sealed unsafe partial class GameWindow : IDisposable
         if (_partyTable is { _open: true }) { PartyTable.OnKey(key); return; }   // 파트1 일행 한눈에
         if (ItemBookScr._open) { ItemBookScr.OnKey(key); return; }
         if (CharEditScr._open) { CharEditScr.OnKey(key); return; }
+        if (Sys.OnConfirmKey(key)) return;   // 확인 창(예 · 아니오) — 초점 단추를 Enter · Space 로
         if (TuningScr._tuningOpen) { TuningScr.OnTuningKey(key); return; }
         if (Btl._deployOpen && (key == Win32.VK_RETURN || key == Win32.VK_ESCAPE)) { Btl.OnDeployKey(key); return; }
         if (_keysOpen) { OnKeysKey(key); return; }
@@ -1102,7 +1149,6 @@ internal sealed unsafe partial class GameWindow : IDisposable
         if (_keys.ActionFor(key) == KeyAction.PartyTable && PartyTable.Toggle()) return;   // 파트1 전투 · 챕터 지도만
         if (_keys.ActionFor(key) == KeyAction.JobTree && JobTree.Toggle()) return;   // 파트1 전투 · 챕터 지도만 — 파트2 는 그냥 지나간다
         // 타이틀 화면 — Esc 는 슬롯 창, Enter 는 초점 단추 NEW GAME(Title.cs).
-        if (_towerDef?.OnKey(key) == true) return;   // 타워 디펜스(td-1)
         if (TitleScr.OnTitleKey(key)) return;
         // 연대표에서도 전투 키는 안 먹고 Esc 로 시스템 메뉴만 연다.
         if (EpisodesScr._episodesOpen)
@@ -1615,7 +1661,7 @@ internal sealed unsafe partial class GameWindow : IDisposable
         DrawVoiceNotice(_camX + ViewWidth - 12, _camY + 10);
         DrawOutcomeBanner();
         Btl.DrawUnitInfo();
-        if (!Mos._mosesOpen) Sys.DrawSystem();
+        if (!Mos._mosesOpen && !TitleScr.Part1Shown) Sys.DrawSystem();   // 파트1 화면 위에는 DrawTitle 이 그린다(두 번 그리면 새 UI 의 반투명 틀이 짙어진다)
         Btl.DrawDeployPanel();
         Btl.DrawLevelUp();
         PerfMark("창");

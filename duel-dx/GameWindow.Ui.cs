@@ -7,6 +7,10 @@ namespace DuelDx;
 internal sealed unsafe partial class GameWindow
 {
     internal readonly Dictionary<int, UiSprite?> _ui = [];
+#if ANDROID
+    /// <summary>한 번 그린 화면 · 이펙트 그림을 끝까지 쥐던 것(기술을 600 가지 쓰면 220 MB) — 오래 안 쓴 것부터 버리고, 다시 쓰면 파일에서 다시 푼다.</summary>
+    private readonly MemoryCap<UiSprite?> _uiCap = new(48L << 20, s => s == null ? 0 : MemoryCap.Bytes(s._frames.Values));
+#endif
 
     /// <summary>아직 안 푼 그림 파일 자리 — 처음 쓸 때 푼다(이펙트가 많아 시작할 때 다 풀면 몇 초 걸린다).</summary>
     internal readonly Dictionary<int, string> _uiPaths = [];
@@ -18,6 +22,9 @@ internal sealed unsafe partial class GameWindow
         // 잠그지 않으면 Dictionary 가 깨진다(「Operations that change non-concurrent collections…」로 죽었다).
         lock (_ui)
         {
+#if ANDROID
+            _uiCap.Touch(id);
+#endif
             if (_ui.TryGetValue(id, out var sprite)) return sprite;
             // 아직 그림 목록을 못 읽었으면(자료 읽기 전) 기억해 두지 않는다 — 나중에 다시 묻는다.
             if (!_uiPaths.TryGetValue(id, out string? path))
@@ -35,7 +42,11 @@ internal sealed unsafe partial class GameWindow
             }
             // 그림이 한 장도 없는 Obs(메테오의 Obs 0311 처럼 소리 키만 든 것)는 ArgumentException 으로 떨어진다 — 없는 그림으로 친다.
             if (AssetTrace.On) AssetTrace.Note(Path.GetRelativePath(Path.GetDirectoryName(AssetsFolder.Find("data"))!, path).Replace('\\', '/'));
+#if ANDROID
+            try { var made = _ui[id] = new UiSprite(ObsSprite.Decode(path), ObsMotionTable.Load(path)); _uiCap.Trim(_ui); return made; }
+#else
             try { return _ui[id] = new UiSprite(ObsSprite.Decode(path), ObsMotionTable.Load(path)); }
+#endif
             catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException) { return _ui[id] = null; }
         }
     }

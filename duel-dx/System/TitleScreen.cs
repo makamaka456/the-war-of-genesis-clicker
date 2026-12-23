@@ -48,6 +48,9 @@ internal sealed unsafe class TitleScreen(GameWindow host)
 
     internal bool TdButtonAt(int bx, int by)
     {
+#if ANDROID   // 안드로이드: 타워 디펜스는 뺀다(사용자 결정 2026-11-28) — 타이틀 단추도 없앤다
+        return false;
+#endif
         var (ox, oy) = host.Mos.MosesOrigin();
         var (x, y, w, h) = TdButton;
         return bx >= ox + x && bx < ox + x + w && by >= oy + y && by < oy + y + h;
@@ -55,12 +58,18 @@ internal sealed unsafe class TitleScreen(GameWindow host)
 
     internal bool BugButtonAt(int bx, int by)
     {
+#if ANDROID   // 안드로이드: 버그 리포트는 뺀 기능 — 타이틀의 단추도 없앤다(사용자 결정 2026-11-13)
+        return false;
+#endif
         var (ox, oy) = host.Mos.MosesOrigin();
         var (x, y, w, h) = BugButton;
         return bx >= ox + x && bx < ox + x + w && by >= oy + y && by < oy + y + h;
     }
 
     internal bool _titleOpen;
+
+    /// <summary>파트1 화면(타이틀 · 지도 · 마을 · 필드 · 연대표)이 타이틀 차례에 그려지고 있나 — 그러면 시스템 창은 <see cref="DrawTitle"/> 가 그 위에 그린다.</summary>
+    internal bool Part1Shown => _titleOpen && host._part1TitleScr is { _open: true };
     internal int _titleHover = -1;
     internal double _titleOpenedAt;
     /// <summary>타이틀 곡을 건 때 — 3340틱 뒤 다시 건다(기록 화면을 다녀와도 안 바뀐다).</summary>
@@ -346,7 +355,9 @@ internal sealed unsafe class TitleScreen(GameWindow host)
     internal void DrawTitle()
     {
         if (!_titleOpen) return;
-        if (host._part1TitleScr is { _open: true } part1) { part1.Draw(); return; }
+        // 파트1 타이틀 · 지도 · 마을 · 필드는 판 전체를 다시 칠한다 — 시스템 창(저장 칸 · 확인)을 그 위에 그린다. Compose 가 먼저 그린 것은
+        // 「새 UI」를 끄면 판(fb)에 들어가 이 그림에 덮여, 타이틀 LOAD GAME · 지도 메뉴 「저장」의 칸 창이 안 보이고 클릭만 됐다(버그 리포트 #165 · #166 · #167).
+        if (host._part1TitleScr is { _open: true } part1) { part1.Draw(); host.Sys.DrawSystem(); return; }
         if (_musicAfterOpening && !host.Cut.Playing)
         {
             _musicAfterOpening = false;
@@ -392,10 +403,12 @@ internal sealed unsafe class TitleScreen(GameWindow host)
         if (AssetPack.Status is { Length: > 0 } pack) host.UiText(pack, ox + 8, oy + 10, White, 12);
 
         host.Part1TitleScr.DrawEntry();   // 파트1 로 가는 단추(리메이크에만 있다)
+#if !ANDROID   // 안드로이드: 버그 리포트 · 타워 디펜스 단추 없음(사용자 결정 2026-11-13 · 2026-11-28)
         var (bugX, bugY, bugW, bugH) = BugButton;
         host.Part1TitleScr.DrawButton(ox + bugX, oy + bugY, bugW, bugH, "버그 리포트", _bugHover);
         var (tdX, tdY, tdW, tdH) = TdButton;
         host.Part1TitleScr.DrawButton(ox + tdX, oy + tdY, tdW, tdH, "타워 디펜스(개발중)", _tdHover);
+#endif
         DrawFanNotice(270, 250);   // 배경의 원본 저작권 글(x 270, y 232~246) 바로 밑
         host.Sys.DrawSystem();     // CONTINUE 가 연 슬롯 창
         host.DrawToast();
