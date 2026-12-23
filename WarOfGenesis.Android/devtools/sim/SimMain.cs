@@ -164,16 +164,15 @@ internal static class SimMain
     /// 파트2 이야기 자동 진행 — 새 게임 → 연대표에서 열린 에피소드 → 챕터의 장소(전투 · 장면) → 챕터 끝 → 연대표 … 를 스스로 돈다.
     /// 전투는 적을 쓰러뜨려 이긴다(사건은 돈다). 안 끝나는 전투 · 갈 곳 없는 챕터는 적고 건너뛴다.
     /// </summary>
-    private static void Story2(double limit, Thread game)
+    private static void Story2(double limit, int from, Thread game)
     {
         using var ran1 = new ManualResetEventSlim();
         void OnGame(Action a) { ran1.Reset(); PlatformHost.RunOnGame(() => { try { a(); } catch (Exception ex) { Log("로봇 예외: " + ex); } finally { ran1.Set(); } }); ran1.Wait(5000); }
         var end = DateTime.UtcNow.AddSeconds(limit);
-        bool started = false, done = false; string at = ""; double since = 0; int killed = 0, stuck = 0, battles = 0, fields = 0, chapters = 0, idle = 0, lastPlace = -1, overs = 0; bool title = false; double nextAt = 0;
+        bool started = false, done = false; string at = ""; double since = 0; int killed = 0, stuck = 0, battles = 0, fields = 0, chapters = 0, idle = 0, lastPlace = -1, overs = 0; double nextAt = 0;
         void Step()
         {
             var g = GameWindow._active!;
-            title = started && g.TitleScr._titleOpen;
             if (g.Cut.Playing) return;                       // 영상은 아래 Enter 로 넘긴다
             if (g._loading || g.SceneFading || g._afterFadeOut != null) return;
             if (!started) { started = true; g.TitleScr.RunTitleButton(0); Log("파트2 이야기 — 새 게임"); return; }
@@ -192,6 +191,12 @@ internal static class SimMain
             if (epi)
             {
                 var list = g.EpisodesScr.Episodes();
+                if (from > 0)
+                {
+                    Log($"모두 {list.Count} 에피소드: {string.Join(" ", list.Select(e => $"{e.No}→{e.Chapter}[{string.Join(",", e.Locks.Where(f => f >= 0))}]"))}");
+                    foreach (var e in list) { if (e.No < from) g.EpisodesScr._episodesPicked.Add(e.No); if (e.No <= from) foreach (int f in e.Locks) if (f >= 0) g.FlagSt._flags[f] = 1; }
+                    from = 0;
+                }
                 int i = list.FindIndex(e => g.EpisodesScr.EpisodeOpen(e) && !g.EpisodesScr._episodesPicked.Contains(e.No));
                 if (i < 0) { Log($"이야기 끝 — 열린 에피소드를 다 했다(고른 것 {string.Join(",", g.EpisodesScr._episodesPicked.Order())} / 모두 {list.Count})"); done = true; return; }
                 g.EpisodesScr._episodeTop = list[i].No / 2;
@@ -248,7 +253,7 @@ internal static class SimMain
         void Leave(GameWindow g) { idle = 0; g.EpisodesScr._chapterDone = true; g.Mos.OpenMoses(); }
         static List<ChapterFile.Place> Places(GameWindow g) => g.Mos._mosesChp is not { } chp ? [] :
             [.. chp.Planets.SelectMany(p => p.Places).Select(chp.PlaceOf).OfType<ChapterFile.Place>().Where(p => p.Auto == 0 && !g.Mos.PlaceUsed(p) && g.FlagSt.PlaceOpen(p) && p.Kind != ChapterFile.PlaceKind.Shop)];
-        while (!done && game.IsAlive && DateTime.UtcNow < end) { OnGame(Step); if (title) { Thread.Sleep(5); continue; } PlatformHost.Key(Win32.VK_RETURN, true); PlatformHost.Key(Win32.VK_RETURN, false); Thread.Sleep(5); }
+        while (!done && game.IsAlive && DateTime.UtcNow < end) { OnGame(() => { Step(); if (!GameWindow._active!.TitleScr._titleOpen && !GameWindow._active!.SceneFading) { PlatformHost.Key(Win32.VK_RETURN, true); PlatformHost.Key(Win32.VK_RETURN, false); } }); Thread.Sleep(5); }   // 타이틀에서 Enter 는 새 게임이라 안 누른다
         Log($"파트2 이야기 — 에피소드 {chapters} · 전투 {battles} · 장면 {fields} · 게임 오버 {overs} · 막힘 {stuck}{(done ? "" : $" (시간이 다 됐다, {at})")}{(game.IsAlive ? "" : " — 게임이 죽었다: " + at)}");
     }
 
@@ -460,7 +465,7 @@ internal static class SimMain
                     foreach (var e in evs ?? []) Log($"[{line}] 사건 {e.Index} ×{e.MaxFire} 조건 {string.Join(" ", e.Conditions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))} → {string.Join(" ", e.Actions.Select(c => $"{c.Code}({string.Join(",", c.Args)})"))}");
                     break;
                 case "fields": Fields(I(1), I(2), I(3), p.Length > 4 ? I(4) : 60, game); break;   // 필드 전수 파트 from to [초]
-                case "story2": Story2(double.Parse(p[1]), game); break;   // 파트2 이야기 자동 진행 [초]
+                case "story2": Story2(double.Parse(p[1]), p.Length > 2 ? I(2) : 0, game); break;   // 파트2 이야기 자동 진행 초 [이 번호 에피소드부터 — 앞 에피소드의 잠금 깃발을 세워 두고]
                 case "fulldisk": FullDisk(p[1]); break;
                 case "memcap": MemoryCap.Percent = I(1); MemoryCap.KeepMs = I(2); break;   // 그림 · 음성 · 영상 저장소 한도 백분율 · 안 버리는 시간 ms
                 case "heap": Heap(p.Length > 1 ? I(1) : 15); break;   // 무엇이 메모리를 쥐고 있나 [몇 줄]
